@@ -18,7 +18,7 @@ When you are done, close each Tab that you opened: `muxify browser close --tab <
 
 `open`, `click` and `press` return when the page has loaded, also when it goes on to another page with JavaScript. A link that opens a new window loads in your Tab. When `snapshot` says that the page shows nothing yet, run `muxify browser wait --tab <id> --load`, then `snapshot` again.
 
-A Ref is valid until the Tab loads a new document. After a navigation or a reload, run `snapshot` again. `muxify browser tabs --json` lists the Window's Tabs, with `active` on the Tab that the user sees.
+A Ref is valid until the Tab loads a new document. After a navigation or a reload, run `snapshot` again. `muxify browser tabs --json` lists the Window's Tabs, with `active` on the Tab that the user sees. While no Muxify shows the tmux server, only `open`, `close` and `tabs` work: they change the Tabs that the Window stores, and the user sees them on the phone or when Muxify starts.
 
 The events are DOM events (`isTrusted` is false), and the commands see only the main frame, not iframes. When a page ignores them, use `eval`, or ask the user to do the step.
 

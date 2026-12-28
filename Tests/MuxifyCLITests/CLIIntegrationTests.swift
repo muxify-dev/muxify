@@ -2065,11 +2065,10 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         _ = try sandbox.tmux(["set-option", "-w", "-t", window, "@muxify_active_tab", "1"])
         _ = try sandbox.tmux(["set-option", "-w", "-t", window, "@muxify_open",
                               " example.com https://GitHub.com#readme https://example.com/"])
+        let stored = WindowTabs(urls: ["https://github.com/", "about:blank"], titles: [], window: window).tabs
         let expected = [
-            BrowserAgentTab(id: UUID(uuidString: "00000000-0000-0000-0000-000000000000")!,
-                            url: "https://github.com/", title: "", active: false),
-            BrowserAgentTab(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
-                            url: "https://example.com", title: "", active: true),
+            BrowserAgentTab(id: stored[0].id, url: "https://github.com/", title: "", active: false),
+            BrowserAgentTab(id: stored[1].id, url: "https://example.com", title: "", active: true),
         ]
 
         let noApp = try await run(cli, arguments: ["browser", "tabs", "--json"], environment: sandbox.cliEnvironment(pane: pane))
@@ -2086,26 +2085,63 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
                        "example.com https://GitHub.com#readme https://example.com/", "a read leaves the queue for the app")
     }
 
-    /// A tmux server that no Muxify serves, such as a Host whose Muxify has no Host Server: a command that needs the app
-    /// cannot reach it, `tabs` lists the Tabs that tmux stores, none here, and `open` queues the page in `@muxify_open`.
-    func testBrowserCommandsWithNoAppOnTheServerCannotReachMuxifyAndOpenQueuesThePage() async throws {
+    /// On a tmux server that no Muxify serves, such as a Host with no Mac, `open` and `close` change the Tabs that the Window
+    /// stores, with the ids that every client sees. A command that needs a page cannot reach one.
+    func testBrowserCommandsWithNoAppChangeTheTabsThatTheWindowStores() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
         let pane = try sandbox.pane(of: "main")
         let window = try sandbox.tmux(["display-message", "-p", "-t", pane.rawValue, "#{window_id}"])
         XCTAssertEqual(try sandbox.tmux(["show-options", "-sqv", BrowserAgentChannel.option]), "", "the server names a Muxify socket")
         let environment = sandbox.cliEnvironment(pane: pane)
+        func browser(_ arguments: String..., status: Int32 = 0) async throws -> CLIRun {
+            let result = try await run(cli, arguments: ["browser"] + arguments, environment: environment)
+            XCTAssertEqual(result.status, status, "\(arguments): \(result.output)")
+            return result
+        }
+        func opened(_ result: CLIRun) throws -> BrowserAgentTab { try JSONDecoder().decode(BrowserAgentTab.self, from: Data(result.stdout.utf8)) }
+        func tabs() async throws -> [BrowserAgentTab] {
+            try JSONDecoder().decode([BrowserAgentTab].self, from: Data(try await browser("tabs", "--json").stdout.utf8))
+        }
 
-        let snapshot = try await run(cli, arguments: ["browser", "snapshot"], environment: environment)
-        XCTAssertEqual(snapshot.status, 1, snapshot.stdout)
+        let snapshot = try await browser("snapshot", status: 1)
         XCTAssertTrue(snapshot.stderr.hasPrefix("muxify: cannot reach Muxify"), snapshot.stderr)
-        let tabs = try await run(cli, arguments: ["browser", "tabs"], environment: environment)
-        XCTAssertEqual(tabs.status, 0, tabs.stderr)
-        XCTAssertEqual(tabs.stdout, "", "a Window with no stored Tab lists none")
-        let opened = try await run(cli, arguments: ["browser", "open", "http://127.0.0.1:9/fallback"], environment: environment)
-        XCTAssertEqual(opened.status, 0, opened.stderr)
-        XCTAssertEqual(try sandbox.tmux(["show-options", "-wqv", "-t", window, "@muxify_open"]), "http://127.0.0.1:9/fallback",
-                       "browser open did not fall back to @muxify_open")
+        let none = try await browser("close", status: 1)
+        XCTAssertEqual(none.stderr, "muxify: the Browser of tmux Window \(window) has no Tab. Run muxify browser open --json <url>.\n")
+
+        let first = try opened(try await browser("open", "--json", "http://127.0.0.1:9/a"))
+        // A Muxify that crashed leaves its socket's name on the server.
+        _ = try sandbox.tmux(["set-option", "-s", BrowserAgentChannel.option, "/nonexistent/muxify.sock"])
+        let second = try opened(try await browser("open", "--json", "example.com"))
+        XCTAssertEqual([first.url, second.url], ["http://127.0.0.1:9/a", "https://example.com"])
+        let plain = try await browser("open", "http://127.0.0.1:9/a#part")
+        XCTAssertEqual(plain.stdout, "")
+        let afterOpen = try await tabs()
+        XCTAssertEqual(afterOpen.map(\.id), [first.id, second.id], "a page that a Tab shows opens no second Tab")
+        XCTAssertEqual(afterOpen.map(\.active), [true, false])
+        XCTAssertEqual(try sandbox.tmux(["show-options", "-wqv", "-t", window, "@muxify_browser"]), "on", "the next App Window shows the Browser")
+        XCTAssertEqual(try sandbox.tmux(["show-options", "-wqv", "-t", window, "@muxify_open"]), "")
+
+        let moved = try opened(try await browser("open", "--json", "--tab", second.id.uuidString, "example.com/new"))
+        XCTAssertEqual(moved, BrowserAgentTab(id: second.id, url: "https://example.com/new", title: "", active: false))
+        let gone = UUID()
+        for arguments in [["open", "--tab", gone.uuidString, "example.com"], ["close", "--tab", gone.uuidString]] {
+            let result = try await run(cli, arguments: ["browser"] + arguments, environment: environment)
+            XCTAssertEqual(result.status, 1, result.output)
+            XCTAssertEqual(result.stderr, "muxify: tmux Window \(window) has no Tab \(gone). muxify browser tabs lists them.\n")
+        }
+        let long = try await browser("open", "https://example.com/" + String(repeating: "x", count: 5000), status: 1)
+        XCTAssertTrue(long.stderr.contains("at most 4096 bytes"), long.stderr)
+
+        _ = try await browser("close")
+        let afterClose = try await tabs()
+        XCTAssertEqual(afterClose, [BrowserAgentTab(id: second.id, url: "https://example.com/new", title: "", active: true)],
+                       "a close with no --tab closes the active Tab, and its neighbour is the active one")
+        XCTAssertTrue(try sandbox.tmux(["show-options", "-wqv", "-t", window, "@muxify_closed_tabs"]).contains(first.id.uuidString),
+                      "Reopen Closed Tab can bring it back")
+        _ = try await browser("close", "--tab", second.id.uuidString)
+        let afterAll = try await tabs()
+        XCTAssertEqual(afterAll, [])
     }
 
     /// The phone reads a Window's Tabs from its Host Server: `browser_tabs` answers the JSON that `muxify browser tabs

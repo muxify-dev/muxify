@@ -792,6 +792,9 @@ final class ProtocolWireTests: XCTestCase {
         let capabilities = ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs"]
         let created = EnvironmentResponse.changed(TopicChange(topicID: id.rawValue, created: true))
         func failed(_ failure: TopicFailure) -> ProtocolError { ProtocolError(.failed, failure.message, topicFailure: failure) }
+        let tabIDs = try (0...1).map { try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-00000000000\($0)")) }
+        let stored = StoredBrowser(tabs: WindowTabs([WindowTab(id: tabIDs[0], url: "https://github.com/"), WindowTab(id: tabIDs[1], url: "about:blank")]),
+                                   view: BrowserView(activeTab: tabIDs[1]))
         return [
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 1, minProtocol: 1, build: Self.build, capabilities: capabilities)),
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 1, build: Self.build, capabilities: capabilities)),
@@ -813,7 +816,7 @@ final class ProtocolWireTests: XCTestCase {
                                                                                        sessionPaths: Self.sessionPaths), visits: Self.visits)),
             try ProtocolLine.ok(id: 9, ProtocolEmpty()),
             try ProtocolLine.request(id: 10, HostRequest.browserTabs(BrowserTabsRequest(window: "@12"))),
-            try ProtocolLine.ok(id: 10, StoredBrowser(tabURLs: ["https://github.com/", "about:blank"], activeTab: 1).agentTabs(opening: ["example.com"])),
+            try ProtocolLine.ok(id: 10, stored.agentTabs(opening: ["example.com"])),
             ProtocolLine.error(id: 11, ProtocolError(.failed, StoredBrowser.noWindow("@99"))),
             try ProtocolLine.request(id: 12, HostRequest.subscribe(.snapshot)),
             try ProtocolLine.item(id: 12, BoardForm.withoutBoard.shown(Self.snapshotItems.first)),

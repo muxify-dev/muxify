@@ -1074,11 +1074,10 @@
   },
   "remote_host_topics.RemoteHostTopics.test_browser_commands_on_a_sessions_only_host_cannot_reach_muxify_and_open_falls_back": {
     "swift": [
-      "CLIAgentAndEnvironmentIntegrationTests.testBrowserCommandsWithNoAppOnTheServerCannotReachMuxifyAndOpenQueuesThePage",
-      "CLIAgentAndEnvironmentIntegrationTests.testBrowserTabsWithoutTheAppListsTheStoredTabsAndTheQueuedOpens",
-      "BrowserAgentCommandTests.testOpenJsonNeedsTheAppButPlainOpenFallsBackToTheTmuxOption"
+      "CLIAgentAndEnvironmentIntegrationTests.testBrowserCommandsWithNoAppChangeTheTabsThatTheWindowStores",
+      "CLIAgentAndEnvironmentIntegrationTests.testBrowserTabsWithoutTheAppListsTheStoredTabsAndTheQueuedOpens"
     ],
-    "asserts": "the real CLI on a tmux server with no Muxify socket: browser snapshot exits 1 with 'muxify: cannot reach Muxify', tabs exits 0 with no Tab, open queues the URL in @muxify_open; with a stale socket tabs and open fall back too"
+    "asserts": "the real CLI on a tmux server with no Muxify socket: browser snapshot exits 1 with 'muxify: cannot reach Muxify', tabs exits 0 with no Tab, open and close change the Tabs that the Window stores; with a stale socket tabs and open do the same"
   },
   "remote_host_topics.RemoteHostTopics.test_new_session_in_a_remote_app_window_offers_the_hosts_folders": {
     "swift": [

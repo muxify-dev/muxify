@@ -1092,8 +1092,7 @@ final class HostEnvironment: @unchecked Sendable {
         let tmux = context.tmux, paths = context.paths
         Task {
             let read = await Self.background { () -> [BrowserAgentTab]? in
-                guard let output = try? tmux.run(StoredBrowser.storedTabsArguments(target: tabs.window)) else { return nil }
-                return StoredBrowser.agentTabs(listedPanes: output, paths: paths)
+                try? StoredBrowserService(paths: paths) { try tmux.run($0) }.tabs(of: tabs.window)
             }
             guard let read else { return request.fail(ProtocolError(.failed, StoredBrowser.noWindow(tabs.window))) }
             request.finish(read)

@@ -111,7 +111,7 @@ final class BrowserAgentService {
         guard let id = request.tab else {
             let browser = stores[0].browser(for: request.window)
             guard let tab = browser.activeTab else {
-                return .failure("the Browser of tmux Window \(request.window) has no Tab. Run muxify browser open --json <url>.")
+                return .failure(StoredBrowser.noTabs(window: request.window))
             }
             return await running(on: tab) { await command(tab, browser) }
         }
@@ -119,7 +119,7 @@ final class BrowserAgentService {
             store.loadedBrowser(for: request.window).flatMap { browser in browser.tabs.first { $0.id == id }.map { ($0, browser) } }
         }.first
         guard let (tab, browser) = found else {
-            return .failure("tmux Window \(request.window) has no Tab \(id). muxify browser tabs lists them.")
+            return .failure(StoredBrowser.noTab(id, window: request.window))
         }
         return await running(on: tab) { await command(tab, browser) }
     }

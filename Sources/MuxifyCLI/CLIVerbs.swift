@@ -78,7 +78,8 @@ enum CLIVerbs {
                 options: agentOptions + [.flag("--json")], afterDashes: .operands,
                 help: """
                 Opens each URL in a new Tab of this tmux Window's Browser, or goes to
-                the Tab that shows it already. It returns when the page has loaded.
+                the Tab that shows it already. It returns when the page has loaded. While
+                Muxify does not run, the Tab waits in the Window until Muxify shows it.
                   --window <id>   open in another Window instead, e.g. --window @12
                   --tab <id>      load the URL in this Tab, in place of its page
                   --json          print each Tab's id, URL and title as one line of JSON

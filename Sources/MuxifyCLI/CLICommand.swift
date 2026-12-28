@@ -122,22 +122,14 @@ enum CLICommand: Equatable {
             return result.status
         case .worktreeInit(let directory): print(try Self.writeWorktreeSetup(from: directory))
         case .browserOpen(let target, let tab, let urls, let json):
-            do {
-                for url in urls {
-                    switch try BrowserAgentInvocation.send(.open(url: url), target: target, tab: tab, using: runner) {
-                    case .opened(let tab): if json { print(try BrowserAgentInvocation.json(tab)) }
-                    case .failure(let message, let exitCode): throw CLIError(message, exitCode: exitCode)
-                    default: throw CLIError("Muxify sent an unexpected reply to browser open")
-                    }
+            for url in urls {
+                switch try BrowserAgentInvocation.send(.open(url: url), target: target, tab: tab, using: runner) {
+                case .opened(let tab): if json { print(try BrowserAgentInvocation.json(tab)) }
+                case .failure(let message, let exitCode): throw CLIError(message, exitCode: exitCode)
+                default: throw CLIError("Muxify sent an unexpected reply to browser open")
                 }
-            } catch let failure as BrowserAgentChannel.Failure {
-                // Without the app, nothing can name the new Tab or load into one; a plain open waits for Muxify's next read.
-                guard !json, tab == nil, case .unreachable = failure else { throw failure.cliError }
-                try Self.appendOpenRequest(target: target, urls: urls, using: runner)
             }
-        case .browser(let invocation):
-            do { try invocation.run(using: runner) }
-            catch let failure as BrowserAgentChannel.Failure { throw failure.cliError }
+        case .browser(let invocation): try invocation.run(using: runner)
         case .sessionOpen(let name):
             let result = try runner.run("tmux", arguments: ["has-session", "-t", "=\(name)"], quiet: true)
             guard result.status == 0 else { throw CLIError("no tmux session '\(name)'") }
@@ -181,15 +173,6 @@ enum CLICommand: Equatable {
         do { try Data(WorktreeSetup.template.utf8).write(to: URL(fileURLWithPath: file), options: .withoutOverwriting) }
         catch CocoaError.fileWriteFileExists { throw CLIError("\(file) already exists. worktree init leaves it as it is.") }
         return file
-    }
-
-    private static func appendOpenRequest(target: String, urls: [String], using runner: any CLICommandRunning) throws {
-        // list-panes validates the target; display-message succeeds even for missing Windows.
-        let result = try runner.run("tmux", arguments: ["list-panes", "-t", target, "-F", "#{window_id}"], quiet: true)
-        let window = result.output.components(separatedBy: "\n").first ?? ""
-        guard result.status == 0, !window.isEmpty else { throw CLIError("no tmux Window '\(target)'") }
-        // Append so requests made before Muxify's next poll aren't overwritten.
-        try check(runner.run("tmux", arguments: ["set-option", "-wa", "-t", window, Tmux.openOption, " " + urls.joined(separator: " ")], quiet: false), command: "tmux")
     }
 
     /// A view verb: the App Window shows `request` and comes to the front. On a Host, the Host Server that
