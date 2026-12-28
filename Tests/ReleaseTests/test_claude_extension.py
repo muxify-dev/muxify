@@ -72,6 +72,39 @@ class ClaudeExtensionTests(unittest.TestCase):
         for name in OPTIONS:
             self.assertEqual(self.tmux("show", "-p", "-t", self.pane, name).stdout, "", name)
 
+    def job_hook(self, event, job="59b909d2", **fields):
+        """Runs the hook as Claude Code's daemon does: with a job, and without a Pane."""
+        env = dict(self.env, HOME=self.directory, MUXIFY_AGENT_LAUNCHER="claude-personal", CLAUDE_JOB_DIR=f"/claude config/jobs/{job}")
+        result = subprocess.run(
+            ["sh", str(SCRIPT)],
+            input=json.dumps({"hook_event_name": event, "session_id": CONVERSATION, "transcript_path": TRANSCRIPT, **fields}),
+            text=True, capture_output=True, env=env, timeout=10,
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        return {path.name: json.loads(path.read_text()) for path in (Path(self.directory) / ".local/state/muxify/claude").glob("*")}
+
+    def test_a_background_session_reports_by_its_job_and_marks_no_pane(self):
+        report = {"version": 1, "job": "59b909d2", "conversation": CONVERSATION, "status": None,
+                  "transcript": TRANSCRIPT, "launcher": "claude-personal"}
+        self.assertEqual(self.job_hook("SessionStart", source="fork"), {"59b909d2.json": report})
+        for event, status in [("UserPromptSubmit", "working"), ("PermissionRequest", "blocked"), ("Stop", "done"), ("StopFailure", "failed")]:
+            with self.subTest(event=event):
+                self.assertEqual(self.job_hook(event), {"59b909d2.json": report | {"status": status}})
+        self.assertEqual(self.options(), dict.fromkeys(OPTIONS, ""))
+
+    def test_a_job_keeps_its_report_through_clear_and_loses_it_when_it_ends(self):
+        self.job_hook("Stop")
+        self.assertEqual(list(self.job_hook("SessionEnd", reason="clear")), ["59b909d2.json"])
+        after = "529445a6-80da-4c3d-8e4f-5a6b7c8d9e0f"
+        reports = self.job_hook("SessionStart", source="clear", session_id=after)
+        self.assertEqual((reports["59b909d2.json"]["conversation"], reports["59b909d2.json"]["status"]), (after, None))
+        self.assertEqual(self.job_hook("SessionEnd", reason="other"), {})
+
+    def test_a_spare_session_a_subagent_and_a_strange_job_write_no_report(self):
+        self.assertEqual(self.job_hook("SessionStart", source="startup"), {})
+        self.assertEqual(self.job_hook("Stop", agent_id="agent-1"), {})
+        self.assertEqual(self.job_hook("Stop", job="../x y"), {})
+
     def set_title(self, title):
         # As a program writes it: tmux expands a title from `select-pane -T`, and never one from the program.
         # `cat` stays, as Claude Code does. tmux names a Window only after output, so a shell that prints the title and

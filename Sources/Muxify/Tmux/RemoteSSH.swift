@@ -269,7 +269,7 @@ final class RemoteSSH {
         """
         let reportSnapshot = """
         if snapshot=$(\(snapshotCommand) 2>/dev/null); then
-            reports=$(printf '%s\\n' "$snapshot" | /bin/sh -c \(Tmux.shellQuote(Tmux.codexReportsForInventoryScript)))
+            reports=$(printf '%s\\n' "$snapshot" | /bin/sh -c \(Tmux.shellQuote(Tmux.reportsForInventoryScript)))
             printf '%s\\n%s\\n%s\\n' "${HOME}\(Tmux.separator)$(uname -n)" "$snapshot" "$reports" | report
         elif absence=$(tmux -u has-session 2>&1); then
             :

@@ -46,8 +46,9 @@ Claude Code, OpenCode and Pi write these tmux pane options on the Agent's own Pa
 - Status reporting also names the Agent and its conversation, so an Extension
   installed during a conversation can report it.
 - When the Agent exits normally, every option is unset (`set -p -u`).
-- Outside tmux (`TMUX_PANE` empty) an Extension does nothing, and it never
-  fails the Agent's hook: tmux errors are ignored.
+- Outside tmux (`TMUX_PANE` empty) an Extension does nothing, except in a
+  [background session](#background-sessions) of Claude Code. It never fails the
+  Agent's hook: tmux errors are ignored.
 
 Codex writes conversation reports instead. See [Codex](#codex).
 
@@ -244,6 +245,33 @@ nothing and always exits 0.
 Known gap: Claude Code fires no hook when you press Esc to interrupt a turn or
 deny a permission prompt, so the Status keeps its last value (working or
 blocked) until the next event, such as your next prompt.
+
+### Background sessions
+
+Claude Code runs a background session, a job, under its own daemon. The job has
+no Pane, so its hook cannot write pane options. When `TMUX_PANE` is empty and
+`CLAUDE_JOB_DIR` names a job, `claude/muxify-status.sh` writes a report by
+atomic rename to `$HOME/.local/state/muxify/claude/<job>.json`:
+
+| Key | Value |
+| --- | --- |
+| `version` | `1` |
+| `job` | The job's id, the last part of `CLAUDE_JOB_DIR` |
+| `conversation`, `transcript` | As the pane options above |
+| `status` | The Status of the table above, or `null` before the first turn |
+| `launcher` | `MUXIFY_AGENT_LAUNCHER` of the first Claude Code that started the daemon |
+
+`SessionEnd` removes the report. After `/clear` the job goes on with another
+conversation, so that `SessionEnd` keeps the report until the next
+`SessionStart` replaces it. A `SessionStart` with the source `startup` writes
+nothing: Claude Code keeps spare jobs that no one has written in.
+
+Muxify joins the report to each Pane that shows the job. The join reads the
+files of Claude Code that say which job a Pane shows
+([ADR 0148](../docs/adr/0148-a-pane-takes-the-conversation-of-the-claude-code-job-that-it-shows.md)).
+Today it does this for a Pane that runs `claude attach <job>`, which is also
+what `claude --resume` of a running job becomes. tmux does not name the Window
+of such a Pane by its conversation (ADR 0146), because no hook runs in the Pane.
 
 ### Approval hook
 

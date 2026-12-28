@@ -105,6 +105,9 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private var readFailed = false
     private var codexPrefixes: [String] = []
     private var codexReports: [String]?
+    /// `TmuxSnapshot.agentFiles` of the last read, and their fingerprints then.
+    private var agentFiles: [String] = []
+    private var agentFileStates: [String] = []
     private var ownClient: ViewCommandExecutor.Client?
     private var rememberedServerID: String?
     private var rememberedWindows: [TmuxWindow] = []
@@ -505,6 +508,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         serverRunning = snapshot.serverRunning
         codexPrefixes = CodexReports.prefixes(in: snapshot)
         codexReports = codexReportFiles()
+        agentFiles = snapshot.agentFiles
+        agentFileStates = agentFiles.map(Self.fingerprint)
         ownClient = clientMarker.flatMap { marker in
             snapshot.serverRunning ? (try? run(["show-option", "-sqv", marker])).flatMap { ClientMarker.client($0, in: snapshot.clients) } : nil
         }
@@ -648,6 +653,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         if ticks % wholeReadTicks == 1 { forgetEndedTerminals() }
         if topics.changeToken() != token { readTopics(then: nil) }
         let reportsChanged = !codexPrefixes.isEmpty && codexReportFiles() != codexReports
+            || agentFiles.map(Self.fingerprint) != agentFileStates
         let mayAttach = client == nil && ticks % Self.ticksPerAttachCheck == 0
             && (serverRunning || FileManager.default.fileExists(atPath: server.socketPath))
         // Writing the Client marker makes no notification, so it is looked for until it names a Client.
@@ -662,10 +668,14 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         let folder = home + "/.local/state/muxify/codex"
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
         return names.filter { name in codexPrefixes.contains { name.hasPrefix($0) } }.sorted().map { name in
-            let attributes = try? FileManager.default.attributesOfItem(atPath: folder + "/" + name)
-            let time = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            return "\(name) \(time) \((attributes?[.size] as? NSNumber)?.intValue ?? 0)"
+            name + " " + Self.fingerprint(folder + "/" + name)
         }
+    }
+
+    private static func fingerprint(_ path: String) -> String {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        let time = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(time) \((attributes?[.size] as? NSNumber)?.intValue ?? 0)"
     }
 
     // MARK: - The Listener, on `queue`

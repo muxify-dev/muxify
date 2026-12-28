@@ -117,7 +117,7 @@ final class CodexReportsTests: XCTestCase {
         environment["TMUX"] = nil
         environment["TMUX_PANE"] = nil
         let output = try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: [
-            "-c", "printf '%s\\n' \"$1\" | /bin/sh -c " + Tmux.shellQuote(Tmux.codexReportsForInventoryScript),
+            "-c", "printf '%s\\n' \"$1\" | /bin/sh -c " + Tmux.shellQuote(Tmux.reportsForInventoryScript),
             "verify", inventory,
         ]), environment: environment)
         XCTAssertFalse(output.contains(second))
