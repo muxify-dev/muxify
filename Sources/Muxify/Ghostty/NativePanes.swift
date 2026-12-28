@@ -663,7 +663,8 @@ final class NativePanes: NSView, Terminal {
         showFades()
     }
 
-    /// Shows `pane` as the active one before tmux answers, after a click on it or on the Chat View over it.
+    /// Shows `pane` as the active one before tmux answers: after a click on it or on the Chat View over it, and again when
+    /// tmux could not select the Pane clicked after it.
     func showActive(_ pane: PaneID) {
         guard holders[pane] != nil else { return }
         activePane = pane

@@ -796,8 +796,6 @@ With it on:
 - What a `run-shell` binding prints does not show with tmux 3.5 or later. Use
   `run-shell -t` with a Pane, or a popup, for a script that prints.
 
-  `run-shell -t` with a Pane, or a popup, for a script that prints.
-
 A value that is not a boolean uses the default and appears in the Config
 problems banner.
 
