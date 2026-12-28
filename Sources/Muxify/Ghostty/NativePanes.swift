@@ -524,7 +524,10 @@ final class NativePanes: NSView, Terminal {
         case .screenCommand(let command, _):
             open(command)
         case .windowChanged(let window):
+            // The control Client already moved. A Host read can arrive before the new layout.
+            confirmedClientWindow = window
             show(window)
+            onClientMove()
         case .missing(let limit, let version):
             onMissing(limit, version)
         case .ended(let reason):

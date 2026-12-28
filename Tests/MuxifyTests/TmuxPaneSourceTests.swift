@@ -251,6 +251,17 @@ final class TmuxPaneSourceTests: XCTestCase {
         XCTAssertEqual(try server.run(["show-environment", "MUXIFY_TERMINAL"]), "MUXIFY_TERMINAL=1\n")
     }
 
+    func testAClientMoveBeforeTheFirstLayoutReplacesTheInitialPick() async throws {
+        let first = try start("exec cat")
+        source.show(nil, columns: 80, rows: 24)
+        await eventually("no initial Window") { self.events.contains(.windowChanged(first)) }
+        let name = try server.run(["list-clients", "-F", "#{client_name}"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = try start("exec cat")
+        _ = try server.run(["switch-client", "-c", name, "-t", next.rawValue])
+        source.show(first, columns: 80, rows: 24)
+        await eventually("lost the move before the first layout") { self.events.contains(.windowChanged(next)) }
+    }
+
     func testWithNoWindowTheSourceNamesTheOneThatTmuxPicksAndThenShowsIt() async throws {
         let window = try start("exec cat")
         source.show(nil, columns: 80, rows: 24)

@@ -3365,9 +3365,16 @@ final class WorkspaceStore {
         let tty = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil)
         let client = snapshot?.clients.first { $0.name == tty }
         // The Host can still list the old Window after the control Client confirmed the pick.
-        let confirmed = (terminal as? NativePanes)?.confirmedClientWindow
-        let ownWindow = confirmed.flatMap { id in windows.contains { $0.id == id.rawValue } ? id : nil }
-            ?? client.flatMap { WindowID(rawValue: $0.windowID) }
+        let native = terminal as? NativePanes
+        let ownWindow: WindowID?
+        if let confirmed = native?.confirmedClientWindow, windows.contains(where: { $0.id == confirmed.rawValue }) {
+            ownWindow = confirmed
+        } else if native?.isSwitching == true, native?.confirmedClientWindow != nil {
+            // The new Session may be missing from an older Host inventory.
+            ownWindow = nil
+        } else {
+            ownWindow = client.flatMap { WindowID(rawValue: $0.windowID) }
+        }
         return Router.Facts(windows: windows, ownClientWindow: ownWindow,
                             records: records, entryWindows: entries, boardSessions: Set(boardSessions.map(\.id)),
                             hasTerminal: terminalRuns,
