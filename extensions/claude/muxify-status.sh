@@ -91,7 +91,7 @@ SessionStart)
 	ours || exit 0
 	name_window
 	# Name the Agent, but leave the Status alone: no turn has run yet.
-	tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" \; set -p -t "$pane" @muxify_agent_launcher "$launcher" >/dev/null 2>&1
+	tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" \; set -p -t "$pane" @muxify_agent_launcher "$launcher" \; set -p -t "$pane" @muxify_agent_started "$(date +%s)" >/dev/null 2>&1
 	exit 0
 	;;
 SessionEnd)
@@ -101,7 +101,7 @@ SessionEnd)
 		exit 0
 	fi
 	ours || exit 0
-	tmux set -p -u -t "$pane" @muxify_agent \; set -p -u -t "$pane" @muxify_agent_status \; set -p -u -t "$pane" @muxify_agent_conversation \; set -p -u -t "$pane" @muxify_agent_transcript \; set -p -u -t "$pane" @muxify_agent_launcher \; set -w -u -t "$pane" automatic-rename-format >/dev/null 2>&1
+	tmux set -p -u -t "$pane" @muxify_agent \; set -p -u -t "$pane" @muxify_agent_status \; set -p -u -t "$pane" @muxify_agent_conversation \; set -p -u -t "$pane" @muxify_agent_transcript \; set -p -u -t "$pane" @muxify_agent_launcher \; set -p -u -t "$pane" @muxify_agent_started \; set -w -u -t "$pane" automatic-rename-format >/dev/null 2>&1
 	exit 0
 	;;
 UserPromptSubmit | PostToolUse | ElicitationResult)
@@ -133,6 +133,6 @@ ours || exit 0
 [ "$event" != UserPromptSubmit ] || name_window
 
 # Name the Agent with every Status, so an Extension installed in the middle of
-# a conversation (after its SessionStart) still shows up.
-tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_status "$status" \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" \; set -p -t "$pane" @muxify_agent_launcher "$launcher" >/dev/null 2>&1
+# a conversation (after its SessionStart) still shows up. The start keeps its first time (-o).
+tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_status "$status" \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" \; set -p -t "$pane" @muxify_agent_launcher "$launcher" \; set -p -oq -t "$pane" @muxify_agent_started "$(date +%s)" >/dev/null 2>&1
 exit 0

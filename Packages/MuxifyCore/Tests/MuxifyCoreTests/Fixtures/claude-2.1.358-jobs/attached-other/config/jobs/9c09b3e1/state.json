@@ -1,0 +1,36 @@
+{
+  "state": "working",
+  "detail": "REPLY to: task alpha",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": [],
+    "drainableMonitors": 0
+  },
+  "tokens": 5,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 412,
+  "linkScanPath": "/tmp/bgs/c-gatt/projects/-private-tmp-bgs-work/9c09b3e1-6838-482e-99d9-beae5cfff608.jsonl",
+  "template": "claude",
+  "respawnFlags": [
+    "--agent",
+    "claude"
+  ],
+  "intent": "task alpha",
+  "sessionId": "9c09b3e1-6838-482e-99d9-beae5cfff608",
+  "resumeSessionId": "9c09b3e1-6838-482e-99d9-beae5cfff608",
+  "daemonShort": "9c09b3e1",
+  "cliVersion": "2.1.358",
+  "cwd": "/private/tmp/bgs/work",
+  "originCwd": "/private/tmp/bgs/work",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/tmp/bgs/c-gatt",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-key"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-12-27T21:21:24.798Z",
+  "updatedAt": "2026-12-27T21:21:24.895Z",
+  "firstTerminalAt": null
+}

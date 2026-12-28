@@ -25,7 +25,9 @@ final class ClaudeJobsTests: XCTestCase {
         try? files.removeItem(at: home)
         try files.createDirectory(at: home.appendingPathComponent(".local/state/muxify"), withIntermediateDirectories: true)
         try files.copyItem(at: folder.appendingPathComponent("config"), to: home.appendingPathComponent(".claude"))
-        try files.copyItem(at: folder.appendingPathComponent("reports"), to: home.appendingPathComponent(".local/state/muxify/claude"))
+        // A stopped job has no report, and git keeps no empty folder.
+        let reports = folder.appendingPathComponent("reports"), copy = home.appendingPathComponent(".local/state/muxify/claude")
+        if files.fileExists(atPath: reports.path) { try files.copyItem(at: reports, to: copy) } else { try files.createDirectory(at: copy, withIntermediateDirectories: true) }
         try files.createDirectory(at: home.appendingPathComponent("bin"), withIntermediateDirectories: true)
         try files.copyItem(at: folder.appendingPathComponent("ps"), to: home.appendingPathComponent("rows"))
         // As `ps -p 1,2`: only the asked pids.
@@ -40,7 +42,7 @@ final class ClaudeJobsTests: XCTestCase {
             let marked = !pane.conversation.isEmpty
             return ["P", "%\(index + 1)", "@\(index + 1)", pane.command, marked ? "claude" : "", marked ? "working" : "", "0", pane.conversation,
                     "0", "1", "/work", pane.title, pane.tty, marked ? "/no such folder/projects/-work/\(pane.conversation).jsonl" : "",
-                    marked ? "claude-personal" : "", "", "", "", "", ""].joined(separator: Tmux.separator) + Tmux.lineEnd
+                    marked ? "claude-personal" : "", "", "", "", "", "", marked ? "1000" : ""].joined(separator: Tmux.separator) + Tmux.lineEnd
         }.joined(separator: "\n"))
     }
 
@@ -67,10 +69,24 @@ final class ClaudeJobsTests: XCTestCase {
     }
 
     func testAPaneThatAttachesToAJobRunsItsConversation() throws {
-        let pane = try panes("attached")[1]
-        XCTAssertEqual(pane.agentPhase, .running(.claude, conversation: "84e4790b-e920-459c-86e4-8b2e423e65a5"))
-        XCTAssertEqual(pane.agentStatus, "", "the job has had no turn since it moved")
-        XCTAssertTrue(pane.agentTranscript.hasSuffix("/84e4790b-e920-459c-86e4-8b2e423e65a5.jsonl"))
+        let pane = try panes("attached-other")[1]
+        XCTAssertEqual(pane.agentPhase, .running(.claude, conversation: pane.agentConversation))
+        XCTAssertEqual(pane.agentStatus, "done")
+        XCTAssertTrue(pane.agentTranscript.hasSuffix("/9c09b3e1-6838-482e-99d9-beae5cfff608.jsonl"))
+    }
+
+    func testUntilItsFirstMessageAMovedJobIsTheConversationThatItWas() throws {
+        // Claude Code has written no Transcript for the job, so its own conversation would be an empty chat.
+        let attached = try panes("attached")[1]
+        XCTAssertEqual(attached.agentPhase, .running(.claude, conversation: "be36e4d6-0ace-4ba9-a914-53ed87d290a6"))
+        XCTAssertTrue(attached.agentTranscript.hasSuffix("/be36e4d6-0ace-4ba9-a914-53ed87d290a6.jsonl"))
+        XCTAssertEqual(attached.agentStatus, "", "nothing has reported a Status")
+
+        let moved = try panes("moved-list")[0]
+        XCTAssertEqual(moved.agentConversation, try record("moved-list").panes[0].conversation)
+        XCTAssertTrue(moved.agentTranscript.hasSuffix("/\(moved.agentConversation).jsonl"))
+        XCTAssertEqual(moved.agentStatus, "working", "the Pane lost the Status that it had")
+        XCTAssertNil(moved.agentStarted, "the record of the move would say that the conversation is lost")
     }
 
     func testAnAttachedPaneFollowsItsJobThroughClear() throws {
@@ -94,6 +110,88 @@ final class ClaudeJobsTests: XCTestCase {
         XCTAssertEqual(pane.agentStatus, "")
     }
 
+    /// The conversation of each running job in a capture, by its name: the one that it was, until its first message.
+    private func conversations(_ name: String) throws -> [String: String] {
+        struct Session: Decodable { let sessionId: String, kind: String, name: String?, spare: Bool? }
+        let folder = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Fixtures/claude-2.1.358-jobs"))
+        let files = try FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent("config/sessions"), includingPropertiesForKeys: nil)
+        let sessions = try files.map { try JSONDecoder().decode(Session.self, from: Data(contentsOf: $0)) }
+        struct State: Decodable { let movedFromSessionId: String? }
+        return Dictionary(try sessions.filter { $0.kind == "bg" && $0.spare != true }.map { session in
+            let state = folder.appendingPathComponent("config/jobs/\(session.sessionId.prefix(8))/state.json")
+            let origin = try (try? Data(contentsOf: state)).map { try JSONDecoder().decode(State.self, from: $0).movedFromSessionId } ?? nil
+            return (session.name ?? "", origin ?? session.sessionId)
+        }, uniquingKeysWith: { $1 })
+    }
+
+    func testAPaneFollowsItsConversationIntoTheBackground() throws {
+        for (capture, status) in [("moved", "done"), ("moved-cleared", "done")] {
+            let pane = try panes(capture)[0]
+            let marked = try record(capture).panes[0].conversation
+            XCTAssertEqual(pane.agentConversation, try conversations(capture)["hello one"], capture)
+            XCTAssertNotEqual(pane.agentConversation, marked, capture)
+            XCTAssertTrue(pane.agentTranscript.hasSuffix("/\(pane.agentConversation).jsonl"), capture)
+            XCTAssertEqual(pane.agentStatus, status, capture)
+            XCTAssertNil(pane.agentSendOff, capture)
+            XCTAssertEqual(pane.agentLauncher, "claude-personal", "the Pane's own Launcher stays")
+            XCTAssertNil(pane.agentStarted, "the start mark is about the Pane's own conversation")
+        }
+    }
+
+    func testThePaneFollowsAnotherSessionThatTheUserOpensFromTheList() throws {
+        // The new session has no name yet: its file still names it by its id.
+        XCTAssertTrue(try panes("moved-other")[0].agentConversation.hasPrefix("60af3bd8-"))
+        XCTAssertTrue(try panes("attached-other")[1].agentConversation.hasPrefix("9c09b3e1-"))
+    }
+
+    func testTheListKeepsTheMovedConversationAndTurnsSendOff() throws {
+        for capture in ["moved-list", "moved-other-list"] {
+            let pane = try panes(capture)[0]
+            XCTAssertEqual(pane.agentConversation, try conversations(capture)["hello one"], capture)
+            XCTAssertEqual(pane.agentSendOff, .agentList, capture)
+        }
+    }
+
+    func testAMovedConversationThatStoppedStaysReadableInTheList() throws {
+        let pane = try panes("moved-stopped")[0]
+        XCTAssertEqual(pane.agentConversation, try panes("moved-other-list")[0].agentConversation)
+        XCTAssertTrue(pane.agentTranscript.hasSuffix("/\(pane.agentConversation).jsonl"))
+        XCTAssertEqual([pane.agentStatus, "\(pane.agentSendOff == .agentList)"], ["", "true"])
+    }
+
+    func testTheListOfAnAttachedPaneHasNoConversation() throws {
+        XCTAssertEqual(try panes("attached-list")[1].agentConversation, "")
+    }
+
+    func testTwoPanesThatShowTwoSessionsAreToldApartByTheirNames() throws {
+        let moved = try conversations("two-moved")
+        XCTAssertEqual(try panes("two-moved").map(\.agentConversation), [moved["hello one"], moved["hello two"]])
+        // Claude Code gives the second session of one name a longer name.
+        let same = try conversations("two-same-name")
+        XCTAssertEqual(try panes("two-same-name").map(\.agentConversation), [same["twin"], same["twin-happy-lighthouse"]])
+    }
+
+    func testAnOldConversationThatRunsAgainInAnotherPaneIsItsOwn() throws {
+        let panes = try panes("resumed-old")
+        XCTAssertEqual(panes[0].agentConversation, try conversations("resumed-old")["hello one"])
+        XCTAssertEqual(panes[1].agentConversation, try record("resumed-old").panes[1].conversation)
+        XCTAssertNil(panes[1].agentSendOff)
+        XCTAssertNotNil(panes[1].agentStarted)
+    }
+
+    func testPanesWhoseSessionsCannotBeToldApartHaveNoConversationToSendTo() throws {
+        let recorded = try record("two-moved")
+        let rows = recorded.panes.reduce(recorded.rows) { $0.replacingOccurrences(of: $1.title, with: "one title") }
+        let panes = try Tmux.readSnapshot { $0.first == "run-shell" ? try self.shell($0[1]) : rows }.panes
+        XCTAssertEqual(panes.map(\.agentSendOff), [.unknownConversation, .unknownConversation])
+        XCTAssertEqual(panes.map(\.agentStatus), ["", ""])
+
+        // One title that names its session leaves one session for the other Pane.
+        let half = recorded.rows.replacingOccurrences(of: recorded.panes[1].title, with: "one title")
+        let read = try Tmux.readSnapshot { $0.first == "run-shell" ? try self.shell($0[1]) : half }.panes
+        XCTAssertEqual(read.map(\.agentConversation), try self.panes("two-moved").map(\.agentConversation))
+    }
+
     func testTheWindowOfAnAttachedPaneNamesItsAgentAndTheHostWatchesItsFiles() throws {
         let recorded = try record("attached")
         let window = (["W", "@2", "$1", "work", "0", "name", "title", "/work", "2.1.358", "1", "1", "0", "0", "", "", "", "", "", "", "", "",
@@ -104,10 +202,11 @@ final class ClaudeJobsTests: XCTestCase {
         XCTAssertEqual(snapshot.windows.map(\.agent), ["claude"])
         XCTAssertTrue(snapshot.agentFiles.contains { $0.hasSuffix("/.local/state/muxify/claude/84e4790b.json") })
         XCTAssertTrue(snapshot.agentFiles.contains { $0.hasSuffix("/.claude/daemon/attach-journal") })
+        XCTAssertTrue(snapshot.agentFiles.contains { $0.hasSuffix("/.claude/jobs/84e4790b/state.json") }, "the first message ends the earlier conversation there")
     }
 
     func testPanesWithoutClaudeCodeReadNoFiles() throws {
-        let row = ["P", "%1", "@1", "vim", "", "", "0", "", "0", "1", "/work", "title", "/dev/ttys001", "", "", "", "", "", "", ""]
+        let row = ["P", "%1", "@1", "vim", "", "", "0", "", "0", "1", "/work", "title", "/dev/ttys001", "", "", "", "", "", "", "", ""]
             .joined(separator: Tmux.separator) + Tmux.lineEnd
         var reads = 0
         _ = try Tmux.readSnapshot { _ in reads += 1; return row }

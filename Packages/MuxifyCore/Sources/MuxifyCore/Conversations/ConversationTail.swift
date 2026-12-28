@@ -21,8 +21,10 @@ final class ConversationTail: @unchecked Sendable {
         /// The running sub-agents of the Pane's Agent whose activity is new or changed, for a client without `subagents`.
         var activity: [ThreadActivity] = []
         var turns: [TurnSpan] = []
+        /// `continuedAt` changed.
+        var continued = false
         fileprivate(set) var revision = 0
-        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew && subagents == nil && tasks == nil && activity.isEmpty && turns.isEmpty }
+        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew && subagents == nil && tasks == nil && activity.isEmpty && turns.isEmpty && !continued }
         fileprivate var grew = false
     }
 
@@ -114,6 +116,9 @@ final class ConversationTail: @unchecked Sendable {
 
     var runningTurn: TurnSpan? { decoder.runningTurn }
 
+    /// When the conversation last went on under another id, if it did. On the tail's queue.
+    var continuedAt: Date? { decoder.continuedAt }
+
     /// Every sub-agent of the conversation at every depth, as the Host's rule says it stands. On the tail's queue.
     var subagents: [Subagent] { ledger?.list ?? [] }
 
@@ -139,12 +144,14 @@ final class ConversationTail: @unchecked Sendable {
     /// Reads what the file and its sub-agent folder gained, and tells the observers.
     private func update() {
         guard !stopped else { return }
+        let continuedAt = decoder.continuedAt
         let restarted = rewindIfShorter()
         readNewBytes()
         // A watch of new folders reads once more, so a file made before the watch began is not missed.
         if watcher?.watch(watchedFolders()) == true { readNewBytes() }
         if hearFile() { readNewBytes() }
         var change = Change(restarted: restarted, turns: decoder.takeTurnUpdates())
+        change.continued = decoder.continuedAt != continuedAt
         change.grew = decoder.entries.count > announcedEntries || decoder.markers.count > announcedMarkers
         for (index, found) in threads.find(startedBy: decoder.entries) {
             decoder.attach(found, toEntryAt: index)

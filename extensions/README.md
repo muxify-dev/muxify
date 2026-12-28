@@ -29,6 +29,7 @@ Claude Code, OpenCode and Pi write these tmux pane options on the Agent's own Pa
 | `@muxify_agent_transcript` | Claude Code only: the path of the conversation's Transcript file, from `transcript_path` in the hook payload |
 | `@muxify_agent_status`| `working`, `blocked`, `done` or `failed`; unset = no Status yet |
 | `@muxify_agent_launcher` | The command that started the Agent, from `MUXIFY_AGENT_LAUNCHER`; empty when the Agent ran as itself |
+| `@muxify_agent_started` | Claude Code only: when the conversation started or resumed in this Pane, in seconds since 1970 |
 
 - The Claude Code Extension also makes the Agent's Window follow the title of the
   conversation: it sets `automatic-rename-format` on the Window, and tmux renames
@@ -269,9 +270,14 @@ nothing: Claude Code keeps spare jobs that no one has written in.
 Muxify joins the report to each Pane that shows the job. The join reads the
 files of Claude Code that say which job a Pane shows
 ([ADR 0148](../docs/adr/0148-a-pane-takes-the-conversation-of-the-claude-code-job-that-it-shows.md)).
-Today it does this for a Pane that runs `claude attach <job>`, which is also
-what `claude --resume` of a running job becomes. tmux does not name the Window
-of such a Pane by its conversation (ADR 0146), because no hook runs in the Pane.
+It does this for a Pane that runs `claude attach <job>`, which is also what
+`claude --resume` of a running job becomes, and for a Pane whose conversation
+the user moved to the background with `←`. tmux does not name the Window of an
+attached Pane by its conversation (ADR 0146), because no hook runs in the Pane.
+
+When Muxify cannot tell which job a Pane shows, the Chat View says
+"Conversation moved. Open the terminal." It also says so when the Transcript
+says that the conversation went on elsewhere after `@muxify_agent_started`.
 
 ### Approval hook
 
