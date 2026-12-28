@@ -914,7 +914,10 @@ final class TmuxPaneSource: PaneSource {
             if !isUp { log("Client \(clients) shows Window \(target)") }
             failures = 0
             let wasDown = isDown
+            let followedInitialPick = !isUp && !moves
             link = .up
+            // A Client move between readPickedWindow and this layout came before follow could run.
+            if followedInitialPick { follow() }
             if wasDown { react(.opened) }
             if wasDown {
                 resume(marks)
