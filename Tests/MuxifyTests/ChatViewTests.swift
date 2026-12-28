@@ -1012,6 +1012,22 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(chat.pending.map(\.text), ["hello"], "the failed Say left a pending message")
     }
 
+    func testTheHeadsReasonTurnsSendOffAndKeepsTheChat() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow()
+        func head(_ status: AgentStatus, _ reason: String?) -> ConversationItem {
+            .head(ConversationHead(agent: .claude, id: "c-1", count: 0, status: status, sendOff: reason))
+        }
+        // A blocked background session: the Pane shows the list, so there is no dialog to answer in it.
+        link.sendConversation([head(.blocked, "Claude Code shows its agent list")])
+        XCTAssertEqual(chat.sendBlock, .off("Claude Code shows its agent list"))
+        XCTAssertEqual(chat.sendBlock?.reason, "Claude Code shows its agent list")
+        XCTAssertEqual(chat.emptyState, "No turn yet")
+        link.sendConversation([head(.done, nil)])
+        XCTAssertNil(chat.sendBlock)
+    }
+
     func testAnAdapterFailureBlocksSendAndShowsInPlaceOfAnEmptyChat() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)

@@ -22,10 +22,14 @@ public struct ConversationHead: Equatable, Sendable {
     /// The Agent's program runs in the Pane, and its Extension has not reported a conversation: the Agent is starting and
     /// takes no message yet (ADR 0129). A conversation that a `--resume` named can already have Entries.
     public var starting: Bool
+    /// Why the Pane takes no message for the conversation, which itself goes on. Unlike with `adapterFailure`, new Entries come.
+    public var sendOff: String?
 
     public init(agent: AgentKind?, id: String?, count: Int, status: AgentStatus?, approvals: [String] = [], verbs: [AdapterVerb] = [],
-                adapterFailure: String? = nil, adapterRestarts: Bool = false, now: Date? = nil, starting: Bool = false) {
+                adapterFailure: String? = nil, adapterRestarts: Bool = false, now: Date? = nil, starting: Bool = false,
+                sendOff: String? = nil) {
         self.starting = starting
+        self.sendOff = sendOff
         self.verbs = verbs
         self.adapterFailure = adapterFailure
         self.adapterRestarts = adapterRestarts
@@ -109,6 +113,8 @@ public enum ConversationFeedError: Error, Equatable, LocalizedError {
 public final class ConversationFeed: @unchecked Sendable {
     /// Why a chat stops when the Pane shows a conversation that Muxify cannot tell.
     public static let lostConversation = "Conversation moved. Open the terminal."
+    /// Why Send is off while Claude Code's list of sessions shows: a message there starts another session.
+    public static let agentListShows = "Claude Code shows its agent list"
     /// How long the Host has to join a Pane to the background session that its conversation moved to.
     static let moveGrace: TimeInterval = 2
 
@@ -824,7 +830,8 @@ public final class ConversationFeed: @unchecked Sendable {
             }
             let wasLost = conversationLost
             conversationLost = isConversationLost()
-            if previous.status != wanted.status || previous.starting != wanted.starting || wasLost != conversationLost {
+            if previous.status != wanted.status || previous.starting != wanted.starting || previous.sendOff != wanted.sendOff
+                || wasLost != conversationLost {
                 deliver([.head(head(count: count()))])
             }
         }
@@ -850,7 +857,8 @@ public final class ConversationFeed: @unchecked Sendable {
         private func head(count: Int) -> ConversationHead {
             ConversationHead(agent: following?.agent, id: following?.id, count: count, status: following?.status,
                              approvals: approvals.map(\.approval.id) + questions.map(\.id),
-                             adapterFailure: conversationLost ? ConversationFeed.lostConversation : nil, starting: following?.starting ?? false)
+                             adapterFailure: conversationLost ? ConversationFeed.lostConversation : nil, starting: following?.starting ?? false,
+                             sendOff: following?.sendOff == .agentList ? ConversationFeed.agentListShows : nil)
         }
 
         private func detach() {

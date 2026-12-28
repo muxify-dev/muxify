@@ -564,6 +564,26 @@ final class ConversationFeedTests: XCTestCase {
         eventually("the new conversation") { received.heads.last.map { $0.id == "c-m5" && $0.adapterFailure == nil && $0.count == 4 } == true }
     }
 
+    func testWhileThePaneShowsTheAgentListSendIsOffAndTheChatStaysLive() throws {
+        let file = transcript("c-m6")
+        try file.append(ClaudeFile.exchange(2))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot("c-m6", file, started: nil))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the open") { received.entries.count == 2 }
+        XCTAssertNil(received.heads.last?.sendOff)
+
+        feed.update(snapshot("c-m6", file, started: nil, sendOff: .agentList))
+        eventually("Send goes off") { received.heads.last?.sendOff == ConversationFeed.agentListShows }
+        XCTAssertNil(received.heads.last?.adapterFailure)
+        try file.append(ClaudeFile.exchange(1, from: 2))
+        eventually("the background session's new Entry") { received.entries.count == 3 }
+
+        feed.update(snapshot("c-m6", file, started: nil))
+        eventually("Send is on again") { received.heads.last.map { $0.sendOff == nil } == true }
+    }
+
     func testTheTasksOfASubagentUnderAKilledSubagentLeaveTheListToo() throws {
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         let (parent, child) = try launched("c-t5", at: t0)
