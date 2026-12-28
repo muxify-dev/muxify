@@ -316,7 +316,8 @@ extension CommandPalette {
             case .reopenClosedTab: return store.currentBrowser?.canReopenClosedTab == true
             case .back: return store.currentBrowser?.activeTab?.canGoBack == true
             case .forward: return store.currentBrowser?.activeTab?.canGoForward == true
-            case .reloadPage, .copyURL, .developerTools: return store.currentBrowser?.activeTab?.hasPage == true
+            case .copyURL: return store.currentBrowser?.activeTab?.hasPage == true
+            case .reloadPage, .developerTools: return store.currentBrowser?.activeTab?.showsPage == true
             case .clearBrowserHistory: return store.browserHistory.canClear
             case .maximize: return store.panelLayout.maximized == nil && store.canToggleMaximize
             case .restore: return store.currentBrowser != nil && store.panelLayout.maximized != nil

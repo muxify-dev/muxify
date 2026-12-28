@@ -14,6 +14,15 @@ final class WindowTabsTests: XCTestCase {
 
     private struct Cases: Decodable { let cases: [Case] }
 
+    func testOnlyAnAddressOfOneMachineHasANameOnItsMachine() {
+        let names = ["http://localhost:5173/app": "localhost:5173", "https://APP.localhost/": "app.localhost", "http://127.0.0.1/": "127.0.0.1",
+                     "http://0.0.0.0:80/": "0.0.0.0:80", "http://[::1]:3000/": "[::1]:3000", "file:///tmp/a%20page.html": "a page.html"]
+        for (url, name) in names { XCTAssertEqual(TabURL.nameOnItsMachine(url), name) }
+        for url in ["", "about:blank", "https://example.com/localhost", "http://localhost.test/", "http://home.tail.ts.net:5173/", "http://10.0.0.1/"] {
+            XCTAssertNil(TabURL.nameOnItsMachine(url), url)
+        }
+    }
+
     func testTheSharedEditCases() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "tab-edit-cases.json", withExtension: nil, subdirectory: "Fixtures"))
         for item in try JSONDecoder().decode(Cases.self, from: Data(contentsOf: url)).cases {

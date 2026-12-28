@@ -240,6 +240,7 @@ private struct TabContent: View {
             ZStack {
                 WebViewHost(tab: tab)
                 if !tab.hasPage { emptyState }
+                if let note = tab.note { hostNote(note) }
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -289,16 +290,16 @@ private struct TabContent: View {
                 help: tab.isLoading ? "Stop" : "Reload",
                 action: tab.reloadOrStop
             )
-            .disabled(!tab.hasPage)
+            .disabled(!tab.showsPage)
             .accessibilityIdentifier("browser-reload")
 
             addressField
                 .padding(.horizontal, 4)
 
             Menu {
-                Button("Open in Default Browser", action: tab.openInDefaultBrowser).disabled(!tab.hasPage)
+                Button("Open in Default Browser", action: tab.openInDefaultBrowser).disabled(!tab.showsPage)
                 Button("Copy URL", action: tab.copyURL).disabled(!tab.hasPage)
-                Button("Show Developer Tools", action: tab.showDeveloperTools).disabled(!tab.hasPage)
+                Button("Show Developer Tools", action: tab.showDeveloperTools).disabled(!tab.showsPage)
                 Divider()
                 Button("Close Tab") { browser.closeAndFocus(tab) }
                 Button("Close Other Tabs", action: browser.closeOtherTabs).disabled(browser.tabs.count < 2)
@@ -405,6 +406,26 @@ private struct TabContent: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    private func hostNote(_ note: HostNote) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: "network.slash")
+                .font(fontSize.font(30, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(note.title)
+                .font(fontSize.font(15, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(HostNote.advice)
+                .font(fontSize.font(12))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("browser-host-note")
+    }
+
     // MARK: - Actions
 
     private func submit() {
@@ -490,7 +511,7 @@ private struct TabContent: View {
     }
 
     private func scanPorts() {
-        guard browser.discoversLocalServers else { return }
+        guard browser.host == nil else { return }
         DevServerScanner.scan(windowID: browser.windowID) { ports = $0 }
     }
 }

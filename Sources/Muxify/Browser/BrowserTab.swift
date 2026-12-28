@@ -13,8 +13,8 @@ final class BrowserTab: NSObject, Identifiable {
 
     private(set) var urlString: String
     private(set) var title = ""
-    private(set) var canGoBack = false
-    private(set) var canGoForward = false
+    private var pageCanGoBack = false
+    private var pageCanGoForward = false
     private(set) var isLoading = false
     private(set) var progress: Double = 0
 
@@ -30,8 +30,23 @@ final class BrowserTab: NSObject, Identifiable {
     /// The Tab's last load ended with no page, and no earlier page shows.
     private(set) var didNotLoad = false
 
-    /// Whether the Tab shows (or will show, once loaded) a page.
+    /// Whether the Tab has an address.
     var hasPage: Bool { !urlString.isEmpty }
+
+    /// The Host of the Tab's Window. Nil for a Window of this Mac.
+    let host: String?
+
+    /// What the Browser shows in place of a page that only the Host can load, such as its `localhost`. This Mac would load
+    /// its own page from that address, so the Tab loads nothing. The page before it stays behind the note, for Back.
+    var note: HostNote? {
+        host.flatMap { host in TabURL.nameOnItsMachine(urlString).map { HostNote(page: $0, host: host) } }
+    }
+
+    /// Whether the Tab shows (or will show, once loaded) a page.
+    var showsPage: Bool { hasPage && note == nil }
+
+    var canGoBack: Bool { note == nil ? pageCanGoBack : loadedWebView?.url != nil }
+    var canGoForward: Bool { note == nil && pageCanGoForward }
 
     var displayTitle: String {
         if !title.isEmpty { return title }
@@ -105,10 +120,11 @@ final class BrowserTab: NSObject, Identifiable {
 
     /// A `restored` Tab shows a page that the user loaded before, so its first load is not a new visit. It keeps the
     /// `title` that tmux stored until its page loads.
-    init(id: UUID = UUID(), url: URL?, title: String = "", interactionState: Any? = nil, restored: Bool = false,
+    init(id: UUID = UUID(), url: URL?, title: String = "", host: String? = nil, interactionState: Any? = nil, restored: Bool = false,
          scheduler: any Scheduler = SystemScheduler.shared) {
         self.id = id
         self.scheduler = scheduler
+        self.host = host
         self.title = title
         pendingURL = url
         pendingInteractionState = interactionState
@@ -164,7 +180,7 @@ final class BrowserTab: NSObject, Identifiable {
         } else if let pendingURL {
             self.pendingURL = nil
             navigationActivity = scheduler.now
-            Self.start(pendingURL, in: webView)
+            start(pendingURL, in: webView)
         }
         return webView
     }
@@ -233,22 +249,23 @@ final class BrowserTab: NSObject, Identifiable {
         observations = [
             webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
                 self?.update { tab in
-                    guard let url = webView.url?.absoluteString, url != tab.urlString else { return }
+                    guard tab.note == nil, let url = webView.url?.absoluteString, url != tab.urlString else { return }
                     tab.urlString = url
                     tab.onURLChange?()
                 }
             },
             webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
                 self?.update { tab in
+                    guard tab.note == nil else { return }
                     tab.title = webView.title ?? ""
                     tab.onTitleChange?(tab.visitedURL, tab.title)
                 }
             },
             webView.observe(\.canGoBack, options: [.new]) { [weak self] webView, _ in
-                self?.update { $0.canGoBack = webView.canGoBack }
+                self?.update { $0.pageCanGoBack = webView.canGoBack }
             },
             webView.observe(\.canGoForward, options: [.new]) { [weak self] webView, _ in
-                self?.update { $0.canGoForward = webView.canGoForward }
+                self?.update { $0.pageCanGoForward = webView.canGoForward }
             },
             webView.observe(\.isLoading, options: [.new]) { [weak self] webView, _ in
                 self?.update { $0.isLoading = webView.isLoading }
@@ -281,8 +298,12 @@ final class BrowserTab: NSObject, Identifiable {
         let changed = url.absoluteString != urlString
         urlString = url.absoluteString
         navigationActivity = scheduler.now
+        if note != nil {
+            historyLoads.next = nil
+            if changed { title = "" }
+        }
         if let loadedWebView {
-            Self.start(url, in: loadedWebView)
+            start(url, in: loadedWebView)
         } else {
             pendingURL = url
             pendingInteractionState = nil
@@ -292,7 +313,7 @@ final class BrowserTab: NSObject, Identifiable {
 
     /// Takes the page that another client gave the Tab. A page that shows here stays, because the user may be reading it.
     func follow(_ tab: WindowTab) {
-        guard loadedWebView == nil || didNotLoad || !hasPage else { return }
+        guard loadedWebView == nil || didNotLoad || !showsPage else { return }
         if title != tab.title { title = tab.title }
         guard tab.url != "about:blank", tab.url != urlString, let url = URL(string: tab.url) else { return }
         historyLoads.next = .skipped
@@ -300,7 +321,7 @@ final class BrowserTab: NSObject, Identifiable {
         pendingInteractionState = nil
         if let loadedWebView {
             didNotLoad = false
-            Self.start(url, in: loadedWebView)
+            start(url, in: loadedWebView)
         } else {
             pendingURL = url
         }
@@ -309,21 +330,33 @@ final class BrowserTab: NSObject, Identifiable {
     /// Becomes the shared Tab that has this Tab's page.
     func take(id: UUID) { self.id = id }
 
-    private static func start(_ url: URL, in webView: WKWebView) {
-        if url.isFileURL {
+    private func start(_ url: URL, in webView: WKWebView) {
+        if note != nil {
+            webView.stopLoading()
+        } else if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             webView.load(URLRequest(url: url))
         }
     }
 
-    func goBack() { loadedWebView?.goBack() }
+    func goBack() {
+        guard note != nil else {
+            loadedWebView?.goBack()
+            return
+        }
+        guard let loadedWebView, let url = loadedWebView.url else { return }
+        urlString = url.absoluteString
+        title = loadedWebView.title ?? ""
+        onURLChange?()
+    }
+
     func goForward() { loadedWebView?.goForward() }
 
     /// A Tab whose first load failed has no page in its history, and
     /// WKWebView's reload does nothing then: load the Tab's URL again.
     func reloadOrStop() {
-        guard let loadedWebView else { return }
+        guard showsPage, let loadedWebView else { return }
         if loadedWebView.isLoading {
             loadedWebView.stopLoading()
         } else if loadedWebView.backForwardList.currentItem == nil, let url = URL(string: urlString) {
@@ -334,13 +367,13 @@ final class BrowserTab: NSObject, Identifiable {
     }
 
     func openInDefaultBrowser() {
-        guard let url = URL(string: urlString), hasPage else { return }
+        guard let url = URL(string: urlString), showsPage else { return }
         NSWorkspace.shared.open(url)
     }
 
     /// Opens (or focuses) this Tab's inspector without loading a second page.
     @MainActor func showDeveloperTools() {
-        guard hasPage else { return }
+        guard showsPage else { return }
         let webView = webView
         guard BrowserDeveloperTools.enable(in: webView.configuration.preferences),
               BrowserDeveloperTools.show(for: webView) else {
@@ -365,7 +398,7 @@ final class BrowserTab: NSObject, Identifiable {
     // MARK: - Find in Page
 
     func showFind() {
-        guard hasPage else { return }
+        guard showsPage else { return }
         isFindShown = true
         findFieldFocusRequested = true
         if !findQuery.isEmpty { find(step: 0) }
@@ -385,7 +418,7 @@ final class BrowserTab: NSObject, Identifiable {
     }
 
     private func find(step: Int) {
-        guard let finder, hasPage else { return }
+        guard let finder, showsPage else { return }
         let query = findQuery
         Task { @MainActor in
             if let status = await finder.find(query, step: step) { findStatus = status }
@@ -479,9 +512,24 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.cancel)
             return
         }
+        // A link or a redirect to a page that only the Host can load.
+        if isMainFrame, host != nil, TabURL.nameOnItsMachine(url.absoluteString) != nil {
+            load(url)
+            decisionHandler(.cancel)
+            return
+        }
         if isMainFrame { historyLoads.decide(navigationAction.navigationType, byAgent: agentCommands > 0) }
         decisionHandler(.allow)
     }
+}
+
+/// Says that a page is on the Host of its Window, and what to do about it.
+struct HostNote: Equatable {
+    let page: String
+    let host: String
+
+    var title: String { "\(page) is on \(host)" }
+    static let advice = "This Mac cannot load it. Change the Tab to an address that this Mac can reach."
 }
 
 /// The parent of a Tab's page and its docked inspector. WebKit keeps the page
