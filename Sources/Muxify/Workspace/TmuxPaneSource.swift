@@ -88,6 +88,9 @@ final class TmuxPaneSource: PaneSource {
     /// even where an error stops the line early.
     private struct Request {
         let marker: Data
+        /// With this many replies, `done` runs before the marker comes. tmux can send Pane output between the two.
+        let expected: Int?
+        var isDone = false
         var replies: [(ok: Bool, lines: [Data])] = []
         let done: ([(ok: Bool, lines: [Data])]) -> Void
     }
@@ -718,11 +721,11 @@ final class TmuxPaneSource: PaneSource {
         if !isFinished { onEvent(event) }
     }
 
-    private func request(_ commands: [String], then done: @escaping ([(ok: Bool, lines: [Data])]) -> Void) {
+    private func request(_ commands: [String], expected: Int? = nil, then done: @escaping ([(ok: Bool, lines: [Data])]) -> Void) {
         guard let client else { return }
         requestCount += 1
         let marker = "muxify-pane-source-\(requestToken)-\(requestCount)"
-        requests.append(Request(marker: Data(marker.utf8), done: done))
+        requests.append(Request(marker: Data(marker.utf8), expected: expected, done: done))
         watch.requestWaits(failures: failures)
         client.send(commands.joined(separator: " ; ") + "\ndisplay-message -p \(marker)")
     }
@@ -754,9 +757,13 @@ final class TmuxPaneSource: PaneSource {
                 guard let request = requests.first else { continue }
                 if ok, lines == [request.marker] {
                     requests.removeFirst()
-                    request.done(request.replies)
+                    if !request.isDone { request.done(request.replies) }
                 } else {
                     requests[0].replies.append((ok, lines))
+                    if requests[0].replies.count == request.expected {
+                        requests[0].isDone = true
+                        request.done(requests[0].replies)
+                    }
                 }
             case .layout(let changed, let visible, let zoomed):
                 // Before the first `.layout`, the reply to `show` is still to come, and it has this change.
@@ -982,7 +989,8 @@ final class TmuxPaneSource: PaneSource {
                 }
                 emit(.layout(layout, zoomed: zoomed, active: pane))
             case .capture(let read):
-                request(read.commands) { [weak self] replies in self?.stepScreens(.reply(read, replies)) }
+                // Output that comes after the captures is not in them, so the screen must be there before it.
+                request(read.commands, expected: read.commands.count) { [weak self] replies in self?.stepScreens(.reply(read, replies)) }
             case .screen(let pane, let data):
                 emit(.screen(pane, data))
             case .output(let pane, let data):
