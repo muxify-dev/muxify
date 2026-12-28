@@ -237,10 +237,10 @@ exec /bin/sh -c "$command"
         self.s.act('menu', path=['File', 'New Muxify Window'])
 
         def close_new():
-            # The new App Window is in front, so a click on its close button reaches it and no window under it.
+            # Either App Window can be in front, so a click at the close button could land on the other one: the press
+            # goes to this App Window's own button.
             for window in self.app_windows()[before:]:
-                x, y, width, height = rect(self.s.row('traffic-light-close', window))
-                self.s.act('click', at=[x + width / 2, y + height / 2])
+                self.s.act('press', 'traffic-light-close', window=int(window[0]['windowNumber']))
             wait(lambda: len(self.app_windows()) == before, 'the new App Window did not close')
         self.addCleanup(close_new)
         wait(lambda: len(self.app_windows()) == before + 1,
