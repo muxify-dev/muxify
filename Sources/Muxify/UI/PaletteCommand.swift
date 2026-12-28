@@ -79,6 +79,8 @@ enum PaletteCommand: String, CaseIterable {
     case checkForUpdates = "Check for Updates"
     case newTab = "New Tab"
     case closeTab = "Close Tab"
+    case closeOtherTabs = "Close Other Tabs"
+    case closeTabs = "Close Tabs…"
     case reopenClosedTab = "Reopen Closed Tab"
     case openLocation = "Open Location"
     case nextTab = "Show Next Tab"
@@ -196,6 +198,8 @@ enum PaletteCommand: String, CaseIterable {
             .noMirror("It changes only the view of one App Window.")
         case .newTab, .closeTab, .reopenClosedTab, .openLocation, .nextTab, .previousTab, .back, .forward, .reloadPage, .copyURL, .developerTools:
             .noMirror("It changes only the Browser of one App Window.")
+        case .closeOtherTabs, .closeTabs:
+            .noMirror("An Agent closes each Tab with muxify browser close --tab.")
         case .clearBrowserHistory:
             .noMirror("It removes a file of this Mac's app, which no Agent reads.")
         case .settings, .openConfig, .reloadConfig, .installExtensions, .installCLI:
@@ -243,7 +247,7 @@ enum PaletteCommand: String, CaseIterable {
              .splitWindowDown, .equalizePanes, .chooseUnbenched, .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove,
              .moveBenchLineBelow, .replaceFromBench, .nextSession, .previousSession, .nextTopic, .previousTopic, .newAppWindow,
              .newWindow, .newSession, .newWorktree, .removeWorktree, .settings, .permissions, .openConfig, .reloadConfig,
-             .installExtensions, .installCLI, .checkForUpdates, .newTab, .closeTab, .reopenClosedTab, .openLocation, .nextTab,
+             .installExtensions, .installCLI, .checkForUpdates, .newTab, .closeTab, .closeOtherTabs, .closeTabs, .reopenClosedTab, .openLocation, .nextTab,
              .previousTab, .back, .forward, .reloadPage, .copyURL, .developerTools, .clearBrowserHistory: nil
         }
     }
@@ -307,6 +311,8 @@ extension CommandPalette {
                 guard let step = command.keybinding?.step else { return false }
                 return store.stepTarget(step.level, step.direction) != nil
             case .closeTab, .nextTab, .previousTab: return store.currentBrowser?.activeTab != nil
+            case .closeOtherTabs: return (store.currentBrowser?.tabs.count ?? 0) > 1
+            case .closeTabs: return store.canCloseTabs
             case .reopenClosedTab: return store.currentBrowser?.canReopenClosedTab == true
             case .back: return store.currentBrowser?.activeTab?.canGoBack == true
             case .forward: return store.currentBrowser?.activeTab?.canGoForward == true
@@ -373,7 +379,7 @@ extension CommandPalette {
         switch command {
         case .newTopic, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .newWindowIn, .settleTopic,
              .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .renameWindow, .chooseUnbenched, .replaceFromBench, .clearBrowserHistory,
-             .newWorktree, .removeWorktree: break
+             .newWorktree, .removeWorktree, .closeTabs: break
         default: close()
         }
         switch command {
@@ -434,6 +440,8 @@ extension CommandPalette {
         case .checkForUpdates: UpdateModel.shared?.check()
         case .newTab: store.browserCommand(opensBrowser: true) { $0.newTab() }
         case .closeTab: store.currentBrowser?.closeActiveTab()
+        case .closeOtherTabs: store.currentBrowser?.closeOtherTabs()
+        case .closeTabs: store.presentCloseTabs(keepingHistory: true)
         case .reopenClosedTab: store.currentBrowser?.reopenClosedTab()
         case .openLocation: store.browserCommand(opensBrowser: true) { _ in store.focusAddressBar() }
         case .nextTab: store.currentBrowser?.selectTab(offset: 1)

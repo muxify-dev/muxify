@@ -391,6 +391,11 @@ struct PaletteIcon: View {
     var body: some View {
         let tile = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
         switch source {
+        case .item(let item, _) where item.systemImage != nil:
+            Image(systemName: item.systemImage ?? "")
+                .font(.system(size: size * 0.6))
+                .foregroundStyle(theme.cyan)
+                .frame(width: size, height: size)
         case .item(_, .session), .item(_, .topicSession):
             Image(systemName: "folder.fill")
                 .font(.system(size: size * 0.78))

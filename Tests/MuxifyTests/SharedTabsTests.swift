@@ -137,6 +137,44 @@ final class SharedTabsTests: XCTestCase {
         XCTAssertFalse(browser.canReopenClosedTab)
     }
 
+    func testManyTabsCloseAsOneCloseAndComeBackTogether() throws {
+        let tabs = ["a", "b", "c", "d", "e"].map { tab("https://\($0).test/") }
+        let browser = browser(tabs, active: 1)
+        var shared = WindowTabs(tabs), edits: [TabEdit] = []
+        browser.onEdit = { browser, edit in
+            edits.append(edit)
+            shared.apply(edit)
+            Browser.follow([(browser, shared)])
+        }
+        browser.onCloseTooLarge = { _, _ in XCTFail("the Window keeps all three") }
+        browser.close([browser.tabs[4], browser.tabs[1], browser.tabs[2]])
+        guard case .close(let closed, let entry)? = edits.first, edits.count == 1 else { return XCTFail("not one Close: \(edits)") }
+        XCTAssertEqual(closed, [tabs[1].id, tabs[2].id, tabs[4].id])
+        XCTAssertEqual(browser.tabs.map(\.id), [tabs[0].id, tabs[3].id])
+        XCTAssertEqual(browser.activeTabID, tabs[3].id, "the Tab after the closed ones becomes active")
+        browser.reopenClosedTab()
+        XCTAssertEqual(edits.last, .reopen(entry))
+        XCTAssertEqual(browser.tabs.map(\.id), tabs.map(\.id))
+        XCTAssertFalse(browser.canReopenClosedTab)
+
+        browser.closeOtherTabs()
+        XCTAssertEqual(browser.tabs.map(\.id), [tabs[1].id], "the first Tab that came back is the active one")
+        browser.reopenClosedTab()
+        browser.close(browser.tabs)
+        XCTAssertFalse(browser.layout.shows(.browser))
+    }
+
+    func testACloseThatTheWindowCannotKeepSaysHowManyTabsCannotComeBack() {
+        let page = String(repeating: "x", count: 3000)
+        let browser = browser((0..<4).map { tab("https://a.test/\($0)" + page) } + [tab("https://b.test/")])
+        var said: [[Int]] = []
+        browser.onCloseTooLarge = { said.append([$0, $1]) }
+        browser.closeOtherTabs()
+        XCTAssertEqual(said, [[2, 2]])
+        browser.close(browser.tabs)
+        XCTAssertEqual(said.count, 1)
+    }
+
     func testACloseThatAnotherClientReopenedIsNoLongerReopenableHere() {
         let tabs = [tab("https://a.test/"), tab("https://b.test/")], entry = UUID()
         let browser = browser(tabs)
@@ -197,6 +235,37 @@ final class SharedTabsTests: XCTestCase {
         browser.close(browser.tabs[0])
         await app.until("the close was not stored") { self.stored(app, window) == ["https://c.test/", "https://new.test/"] }
         XCTAssertFalse(app.link.commands.contains { if case .setBrowser = $0 { true } else { false } }, "the App Window wrote its whole list")
+    }
+
+    func testCloseTabsListsTheTopicsTabsByWindowAndClosesTheCheckedOnes() async throws {
+        let app = try AppHarness(self)
+        try app.addTopic(AppHarness.topic("docs"))
+        let shown = try app.session("docs", topic: "docs"), hidden = try app.session("docs-api", topic: "docs"), other = try app.session("other")
+        let first = tab("https://a.test/", "First"), second = tab("https://b.test/"), third = tab("https://c.test/", "Third"), fourth = tab("https://d.test/")
+        try app.tmux.edit(shown, .open([first, second], at: nil))
+        try app.tmux.edit(hidden, .open([third, fourth], at: nil))
+        try app.tmux.edit(other, .open([tab("https://other.test/")], at: nil))
+        try await app.recordsRead()
+        try await app.show(shown)
+        addTeardownBlock { @MainActor in [shown, hidden].forEach { app.store.loadedBrowser(for: $0)?.tearDown() } }
+        await app.until("the Tabs are not listed") { app.store.topicTabs.count == 2 }
+
+        app.palette.run("Close Tabs…")
+        XCTAssertEqual(app.palette.breadcrumb, "Close Tabs › Check")
+        XCTAssertEqual(app.palette.rowIDs, [first, second, third, fourth].map { "tab-" + $0.id.uuidString })
+        XCTAssertEqual(app.palette.note, "Nothing checked · ↩ closes First")
+        XCTAssertNil(app.store.loadedBrowser(for: hidden), "the list loaded a Browser that nobody looks at")
+        for tab in [first, third, fourth] { app.palette.press("tab-" + tab.id.uuidString) }
+        XCTAssertEqual(app.palette.note, "3 checked: Reopen Closed Tab brings them back, in each Window · ↩ closes 3 Tabs")
+        app.palette.accept()
+        XCTAssertFalse(app.palette.isOpen)
+        await app.until("the Tabs did not close") { self.stored(app, shown) == ["https://b.test/"] && self.stored(app, hidden) == [] }
+        XCTAssertEqual(stored(app, other), ["https://other.test/"])
+
+        app.store.browser(for: hidden).reopenClosedTab()
+        await app.until("one Close did not come back whole") { self.stored(app, hidden) == ["https://c.test/", "https://d.test/"] }
+        XCTAssertEqual(stored(app, shown), ["https://b.test/"], "each Window has its own Close")
+        XCTAssertFalse(app.palette.offers("Close Other Tabs"), "the Window has one Tab")
     }
 
     func testAnAppWindowThatStartsLaterReopensWhatAnotherClientClosed() async throws {

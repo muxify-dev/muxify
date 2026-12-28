@@ -301,6 +301,7 @@ private struct TabContent: View {
                 Button("Show Developer Tools", action: tab.showDeveloperTools).disabled(!tab.hasPage)
                 Divider()
                 Button("Close Tab") { browser.closeAndFocus(tab) }
+                Button("Close Other Tabs", action: browser.closeOtherTabs).disabled(browser.tabs.count < 2)
                 Button("Hide Browser") { browser.toggle(.browser) }
                     .disabled(!browser.layout.canToggle(.browser))
             } label: {

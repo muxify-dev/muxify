@@ -320,6 +320,14 @@ class BrowserAgent(unittest.TestCase):
         self.wait_shared_tabs([second, third], 'the Tab is not closed in both')
         self.s.act('menu', path=['Browser', 'Reopen Closed Tab'])
         self.wait_shared_tabs([second, third, fourth], 'the other App Window did not reopen the closed Tab')
+        self.s.act('menu', path=['Browser', 'Close Tabs…'])
+        for tab in (second, fourth):
+            self.s.wait_rows(lambda rs: self.s.has('palette-row-tab-' + tab['id'], rs), 'Close Tabs… does not list the Tab')
+            self.s.act('press', 'palette-row-tab-' + tab['id'])
+        self.s.act('press', 'palette-accept')
+        self.wait_shared_tabs([third], 'Close Tabs… did not close the checked Tabs in both')
+        self.s.act('menu', path=['Browser', 'Reopen Closed Tab'])
+        self.wait_shared_tabs([second, third, fourth], 'one Close of two Tabs did not come back whole')
 
     def refs(self, pane):
         """The snapshot, and the Ref of each line by its role and name, such as 'button "Save"'."""

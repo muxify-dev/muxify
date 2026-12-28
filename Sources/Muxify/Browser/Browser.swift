@@ -38,6 +38,9 @@ final class Browser {
     /// Called when the Terminal or the Browser appears or disappears.
     @ObservationIgnored var onShownChange: ((Browser) -> Void)?
     @ObservationIgnored var onCopyURL: ((String) -> Void)?
+    /// Called when a Close took out more pages than the Window can keep, with the number that can come back and the
+    /// number that cannot.
+    @ObservationIgnored var onCloseTooLarge: ((_ kept: Int, _ lost: Int) -> Void)?
     /// Called when something asks for Focus in this Browser, before the page or the address field takes it.
     @ObservationIgnored var onFocusRequest: ((Browser) -> Void)?
     /// The Topic of the Window, for the History entries of its pages.
@@ -68,8 +71,11 @@ final class Browser {
         tabs.first { $0.id == activeTabID }
     }
 
+    /// Its Tabs, with those that only this Mac has.
+    var windowTabs: [WindowTab] { tabs.map(Self.windowTab) }
+
     var stored: StoredBrowser {
-        StoredBrowser(tabs: WindowTabs(tabs.map(Self.windowTab)), view: BrowserView(activeTab: activeTabID, layout: layout))
+        StoredBrowser(tabs: WindowTabs(windowTabs), view: BrowserView(activeTab: activeTabID, layout: layout))
     }
 
     /// What the Window shows. While the active Tab is only on this Mac, the shared Tab before it takes its place.
@@ -166,18 +172,34 @@ final class Browser {
         changed()
     }
 
-    /// Closing the last Tab closes the Browser. A Tab with a page can be reopened.
-    func close(_ tab: BrowserTab) {
-        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        let entry = UUID()
-        if tab.hasPage {
-            closedHistories[tab.id] = tab.interactionState
-            setClosed(closed + [ClosedTabs(id: entry, tabs: [ClosedTab(tab: Self.windowTab(tab), index: index)])])
+    func close(_ tab: BrowserTab) { close([tab]) }
+
+    /// One Close, so Reopen Closed Tab brings back all its Tabs that have a page. Closing the last Tab closes the Browser.
+    func close(_ closing: [BrowserTab]) {
+        let places = tabs.enumerated().filter { place in closing.contains { $0 === place.element } }
+        guard !places.isEmpty else { return }
+        let pages = places.filter(\.element.hasPage)
+        let entry = ClosedTabs(id: UUID(), tabs: pages.map { ClosedTab(tab: Self.windowTab($0.element), index: $0.offset) })
+        if !pages.isEmpty {
+            for page in pages { closedHistories[page.element.id] = page.element.interactionState }
+            setClosed(closed + [entry])
         }
-        tab.close()
-        remove(at: index)
-        if isShared(tab) { onEdit?(self, .close([tab.id], entry: entry)) }
+        for place in places {
+            place.element.close()
+            remove(at: tabs.firstIndex { $0 === place.element }!)
+        }
+        let shared = Set(places.map(\.element).filter(isShared).map(\.id))
+        if !shared.isEmpty {
+            onEdit?(self, .close(places.map(\.element.id).filter(shared.contains), entry: entry.id))
+            let kept = ClosedTabs(id: entry.id, tabs: entry.tabs.filter { shared.contains($0.tab.id) }).keptCount
+            if kept < pages.count { onCloseTooLarge?(kept, pages.count - kept) }
+        }
         changed()
+    }
+
+    /// The active Tab stays, and Focus stays where it is.
+    func closeOtherTabs() {
+        close(tabs.filter { $0.id != activeTabID })
     }
 
     /// The Tab that takes the place of the active one becomes active. With no Tab, the Browser closes.
@@ -204,7 +226,7 @@ final class Browser {
 
     var canReopenClosedTab: Bool { newestClosed != nil }
 
-    private var newestClosed: ClosedTabs? { WindowTabs(tabs.map(Self.windowTab), closed: closed).newestClosed }
+    private var newestClosed: ClosedTabs? { WindowTabs(windowTabs, closed: closed).newestClosed }
 
     /// Brings back the Tabs of the newest Close, from whichever client it came, at their old positions. The first one gets
     /// Focus. A Tab that this Mac closed has its back and forward history.

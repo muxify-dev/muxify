@@ -79,6 +79,8 @@ Browser › Find Next | disabled
 Browser › Find Previous | disabled
 Browser › ---
 Browser › Close Tab
+Browser › Close Other Tabs | disabled
+Browser › Close Tabs… | disabled
 Browser › Reopen Closed Tab | ⇧⌘T | disabled
 Browser › Show Next Tab | ⇧⌘]
 Browser › Show Previous Tab | ⇧⌘[

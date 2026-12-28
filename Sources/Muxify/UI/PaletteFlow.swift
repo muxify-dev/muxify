@@ -164,7 +164,7 @@ enum PaletteFlow {
 
     @MainActor var placeholder: String {
         switch self {
-        case .check: "Topics and Board Sessions"
+        case .check(let draft): draft.action.placeholder
         case .order(let draft): "What goes at position \(draft.position)?"
         case .replaceFromBench: "What comes above the Bench line?"
         case .clearHistory: "Which visits?"
@@ -195,7 +195,7 @@ enum PaletteChoice: Equatable {
     case sessionPath(SessionChoice)
     /// New Window in…: a folder of the Topic that no Session Path covers, by its path.
     case folder(String)
-    /// A row of a check step by the id of its item on the Board: Space or a click checks it, and ↩ goes on
+    /// A row of a check step by the id of its card or its Tab: Space or a click checks it, and ↩ goes on
     /// (`CheckDraft.goingOn`).
     case check(String)
     /// A row of Choose Unbenched's order step, by the id of its item on the Board.

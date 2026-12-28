@@ -140,6 +140,8 @@ struct MenuCommand {
             item("Find Previous", enabled: activeTabHasPage) { store?.browserCommand { $0.activeTab?.findPrevious() } },
             .separator,
             item("Close Tab", keybinds.firstTrigger(for: .closeTab)) { store?.browserCommand { $0.closeActiveTab() } },
+            item("Close Other Tabs", enabled: (store?.currentBrowser?.tabs.count ?? 0) > 1) { store?.currentBrowser?.closeOtherTabs() },
+            item("Close Tabs…", enabled: store?.canCloseTabs == true) { store?.presentCloseTabs() },
             item("Reopen Closed Tab", keybinds.firstTrigger(for: .reopenClosedTab), enabled: store?.currentBrowser?.canReopenClosedTab == true) {
                 store?.currentBrowser?.reopenClosedTab()
             },
