@@ -277,6 +277,26 @@ final class TmuxPaneSourceTests: XCTestCase {
         await eventually("lost the move before the first layout") { self.events.contains(.windowChanged(next)) }
     }
 
+    func testANewSizeDoesNotUndoAClientMoveThatTheSourceHasNotHeardOf() async throws {
+        let first = try start("exec cat")
+        source.show(first, columns: 80, rows: 24)
+        await eventually("no layout") { self.lastLayout != nil }
+        let name = try server.run(["list-clients", "-F", "#{client_name}"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = try start("exec cat")
+        source.onEvent = { [unowned self] event in
+            events.append(event)
+            if case .windowChanged(let window) = event { source.show(window, columns: 90, rows: 20) }
+        }
+
+        // No await between the two: the source reads nothing of the move before the new size.
+        _ = try server.run(["switch-client", "-c", name, "-t", next.rawValue])
+        source.show(first, columns: 90, rows: 20)
+        await eventually("the source did not follow the move") {
+            self.lastLayout?.layout.panes.map(\.id) == [try? self.pane(next.rawValue)].compactMap { $0 }
+        }
+        XCTAssertEqual(try server.run(["list-clients", "-F", "#{window_id}"]), next.rawValue + "\n")
+    }
+
     func testWithNoWindowTheSourceNamesTheOneThatTmuxPicksAndThenShowsIt() async throws {
         let window = try start("exec cat")
         source.show(nil, columns: 80, rows: 24)
