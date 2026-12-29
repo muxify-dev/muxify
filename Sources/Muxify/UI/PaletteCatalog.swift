@@ -71,15 +71,16 @@ struct PaletteCatalog {
     private func isActive(_ other: PaletteMachine) -> Bool { other.environment.name == machine.environment.name }
 
     func list(_ sources: [PaletteSource], query: String, rules: PickRules,
-              order: PaletteOrder = .grouped) -> PickList<PaletteItem> {
-        goTo.list(sources, query: query, rules: rules, order: order, payload: goToItem) { otherSections($0, among: sources) }
+              order: PaletteOrder = .grouped, goTo: GoToMachines? = nil) -> PickList<PaletteItem> {
+        (goTo ?? self.goTo).list(sources, query: query, rules: rules, order: order, payload: goToItem) { otherSections($0, among: sources) }
     }
 
     func sections(_ sources: [PaletteSource], ranksSetAside: Bool = false) -> [PickSectionInput<PaletteItem>] {
-        goTo.sections(sources, ranksSetAside: ranksSetAside, payload: goToItem) { otherSections($0, among: sources) }
+        goTo.sections(sources, ranksSetAside: ranksSetAside, rules: .standard, payload: goToItem) { otherSections($0, among: sources) }
     }
 
-    private var goTo: GoToMachines {
+    /// The machines that the list joins. It builds the Board of each, so a caller that needs it twice keeps it.
+    var goTo: GoToMachines {
         let machines = shown.isEmpty ? [machine] : shown
         return GoToMachines(parts: machines.map { other in
             GoToMachines.Part(machine: other.environment.name, shownName: other.environment.isLocal ? nil : other.environment.name,

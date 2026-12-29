@@ -24,6 +24,17 @@ final class CommandPalette {
     var target = PaletteTarget()
     /// Why the last placing request of this step failed.
     var placingFailure: String?
+    /// The last ⌥1–⌥9 that picked no machine: the row it was pressed on, and why.
+    struct LockedPress {
+        let row: String
+        let reason: String
+    }
+    var lockedPress: LockedPress?
+    /// Why the last ⌥1–⌥9 picked no machine, until the next key, move or press. It is only of the row that was highlighted.
+    var lockNote: String? {
+        guard let lockedPress, selected(in: results)?.id == lockedPress.row else { return nil }
+        return lockedPress.reason
+    }
     /// The step that waits for its placing request on another machine. A second ↩ in it does nothing.
     var placingInvocation: UUID?
     var isPlacing: Bool { placingInvocation == invocation }
@@ -52,13 +63,26 @@ final class CommandPalette {
                 selectedID = nil
                 queryRevision += 1
                 forgetFailureOfRow()
+                forgetLockNote()
             }
         }
     }
     private(set) var queryRevision = 0
     /// nil selects the first result.
     var selectedID: String? {
-        didSet { if selectedID != oldValue { forgetFailureOfRow() } }
+        didSet {
+            if selectedID != oldValue {
+                selectedFolder = flow == nil && selectedID != nil ? results.rows.first { $0.id == selectedID }?.folderName : nil
+                forgetFailureOfRow()
+                forgetLockNote()
+            }
+        }
+    }
+    /// The name of the selected folder row. A folder has one row, whose machine and so its id can change when a machine
+    /// has read its folders; the highlight then stays on the folder.
+    private var selectedFolder: String?
+    func forgetLockNote() {
+        if lockedPress != nil { lockedPress = nil }
     }
     /// In a list, a failure is of the row that ↩ took, so it goes when another row is selected.
     private func forgetFailureOfRow() {
@@ -66,7 +90,12 @@ final class CommandPalette {
     }
     /// The Source buttons that are on: the palette's `sources` when it opens.
     var selection: Set<PaletteSource> = [] {
-        didSet { if selection != oldValue { selectedID = nil } }
+        didSet {
+            if selection != oldValue {
+                selectedID = nil
+                forgetLockNote()
+            }
+        }
     }
     var showsActions = false
     var actionIndex = 0
@@ -133,20 +162,26 @@ final class CommandPalette {
     }
 
     @ObservationIgnored private lazy var resultsCache = ObservedCache(expiry: { $0.expiresAt }, scheduler: scheduler) { [unowned self] in
-        (list: buildResults(), expiresAt: scheduler.now.addingTimeInterval(1))
+        let (list, goTo) = buildResults()
+        return (list: list, goTo: goTo, expiresAt: scheduler.now.addingTimeInterval(1))
     }
 
     var results: PickList<PaletteItem> { resultsCache.value.list }
 
-    private func buildResults() -> PickList<PaletteItem> {
-        if let flow { return flowResults(flow) }
-        guard let catalog else { return .empty }
-        return catalog.list(sourceButtons.filter(selection.contains), query: query,
-                            rules: current?.rules ?? .standard, order: current?.order ?? .grouped)
+    /// The machines that `results` joins; nil in a step.
+    var resultsGoTo: GoToMachines? { resultsCache.value.goTo }
+
+    private func buildResults() -> (list: PickList<PaletteItem>, goTo: GoToMachines?) {
+        if let flow { return (flowResults(flow), nil) }
+        guard let catalog else { return (.empty, nil) }
+        let goTo = catalog.goTo
+        return (catalog.list(sourceButtons.filter(selection.contains), query: query, rules: current?.rules ?? .standard,
+                             order: current?.order ?? .grouped, goTo: goTo), goTo)
     }
 
     func selected(in list: PickList<PaletteItem>) -> PickRow<PaletteItem>? {
-        list.rows.first { $0.id == selectedID } ?? list.rows.first { $0.pick.payload != nil }
+        list.rows.first { $0.id == selectedID }
+            ?? selectedFolder.flatMap { folder in list.rows.first { $0.folderName == folder } } ?? list.rows.first { $0.pick.payload != nil }
     }
 
     /// The actions menu's entries; Jump To is the first. A blocked row has none.
@@ -368,6 +403,7 @@ final class CommandPalette {
         }
         showsActions = false
         actionIndex = 0
+        forgetLockNote()
     }
 
     /// Gives Focus back to the view that had it before the palette opened, when the palette's field has it now.
@@ -393,6 +429,7 @@ final class CommandPalette {
 
     func perform(_ action: PaletteAction, on row: PickRow<PaletteItem>) {
         guard let store, let item = row.pick.payload else { return }
+        forgetLockNote()
         if case .choice(let choice) = item.ref {
             // A click on a check step's row checks it, as Space does; ↩ is what goes on.
             if case .check(let id) = choice { check(id, highlighting: row.id) }
@@ -467,6 +504,7 @@ final class CommandPalette {
             close()
             return false
         }
+        forgetLockNote()
         if trigger == Self.escape { escape(); return true }
         if trigger == KeyTrigger(modifiers: [], key: .special(.backspace)), query.isEmpty {
             back()

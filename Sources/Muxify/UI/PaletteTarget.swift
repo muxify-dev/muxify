@@ -16,6 +16,16 @@ struct PaletteTarget: Equatable {
     }
 }
 
+/// The row of machine buttons, one for each shown Environment: what it draws, and which buttons a click or ⌥1–⌥9 can press.
+struct MachineButtons: Equatable {
+    /// In the Environment menu's order.
+    let machines: [CardEnvironment]
+    /// The machine with ✓: where ↩ goes. Nil on a Command.
+    let marked: String?
+    /// The machines that can be picked; empty while the row is locked.
+    let live: Set<String>
+}
+
 extension PaletteFlow {
     /// What a step of a placing Action needs from the Target's Host; nil in every other step.
     var placingFeature: EnvironmentFeatures? {
@@ -62,17 +72,33 @@ extension CommandPalette {
     /// Whether the palette lists folders where ↩ starts a Session.
     private var listsFolders: Bool { current != nil && selection.contains(.sessions) }
 
-    /// Empty with one shown Environment, and in a step that picks no machine.
-    var machineButtons: [PaletteMachine] {
-        guard flow?.picksMachine == true || listsFolders, case let machines = machines, machines.count > 1 else { return [] }
-        return machines
+    /// Nil with one shown Environment, and in a step that picks no machine. In Go to… they follow the highlighted row: only
+    /// a folder can start on more than one machine, so every other row locks them.
+    var machineButtons: MachineButtons? {
+        guard flow?.picksMachine == true || listsFolders, case let machines = machines, machines.count > 1 else { return nil }
+        let environments = machines.map(\.environment)
+        guard flow == nil, let item = selected(in: results)?.pick.payload else {
+            return MachineButtons(machines: environments, marked: target.machine(in: machines).environment.name, live: Set(environments.map(\.name)))
+        }
+        switch item.ref {
+        case .command, .choice:
+            return MachineButtons(machines: environments, marked: nil, live: [])
+        case .topic, .session, .boardSession, .window, .agent:
+            return MachineButtons(machines: environments, marked: machineName(of: item), live: [])
+        case .sessionPath(let folder):
+            let having = resultsGoTo?.machines(withFolder: folder.name, rules: current?.rules ?? .standard) ?? []
+            let live = machines.filter { $0.canTake(folder.name, has: having.contains($0.environment.name)) }
+            return MachineButtons(machines: environments, marked: machineName(of: item), live: Set(live.map(\.environment.name)))
+        }
     }
+
+    /// The machine of a row of Go to…: a row of the App Window's own machine names none.
+    private func machineName(of item: PaletteItem) -> String? { item.machine ?? store?.environmentName }
 
     /// Where the step's new thing goes: the Target, or in a later step the machine that its first step chose. Nil when
     /// the step makes nothing, or when that machine is no longer shown.
     var placingMachine: PaletteMachine? {
         switch flow {
-        case nil where listsFolders: return target.machine(in: machines)
         case .text(.newTopic), .newWorktree:
             guard case let machines = machines, !machines.isEmpty else { return nil }
             return target.machine(in: machines)
@@ -106,36 +132,82 @@ extension CommandPalette {
         return nil
     }
 
-    /// What the note under Go to… says: why the Target's folders are missing, then where ↩ starts a Session.
+    /// What the note under Go to… says: why the Target's folders, or this one of them, are missing, then where ↩ starts a Session.
     var folderNote: String? {
         guard listsFolders, case let machines = machines, machines.count > 1 else { return nil }
         if isPlacing { return "Starting the Session…" }
         let target = target.machine(in: machines)
-        let missing = target.sessionPaths.isEmpty
-            ? target.startRefusal ?? (target.isReadingFolders ? "Reading the folders of \(target.environment.name)…" : nil) : nil
-        var start: String?
+        var start: String?, isElsewhere = false
         if let item = selected(in: results)?.pick.payload, case .sessionPath = item.ref,
-           let machine = machines.first(where: { $0.environment.name == item.machine ?? store?.environmentName }) {
+           let machine = machines.first(where: { $0.environment.name == machineName(of: item) }) {
             start = machine.startRefusal ?? "↩ starts a Session on \(machine.environment.name)."
+            // The user picked the Target, and the row did not go there.
+            isElsewhere = machine.environment.name != target.environment.name && self.target.picked == target.environment.name
         }
+        let missing = target.sessionPaths.isEmpty || isElsewhere
+            ? target.startRefusal ?? (target.isReadingFolders ? "Reading the folders of \(target.environment.name)…" : nil) : nil
         let notes = [missing, start == missing ? nil : start].compactMap { $0 }
         return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
+    /// Picks the machine of button `index`. On a folder row, the highlight stays on that folder, whose row can be another
+    /// one now. A button that is not live picks nothing, and the note says why.
     func pickMachine(_ index: Int) {
-        guard !isPlacing, case let buttons = machineButtons, buttons.indices.contains(index) else { return }
-        target.pick(index, in: buttons)
-        selectedID = nil
+        guard !isPlacing, let buttons = machineButtons, buttons.machines.indices.contains(index) else { return }
+        let name = buttons.machines[index].name
+        let row = flow == nil ? selected(in: results) : nil
+        guard buttons.live.contains(name) else {
+            lockedPress = row.flatMap { row in lockReason(of: row, on: name).map { LockedPress(row: row.id, reason: $0) } }
+            return
+        }
+        target.pick(index, in: machines)
+        selectedID = row?.folderName.flatMap { folder in results.rows.first { $0.folderName == folder }?.id }
         placingFailure = nil
+        forgetLockNote()
+    }
+
+    /// Why the machine `name` cannot be picked on `row`.
+    private func lockReason(of row: PickRow<PaletteItem>, on name: String) -> String? {
+        guard let item = row.pick.payload else { return nil }
+        switch item.ref {
+        case .command, .choice: return "A Command that needs a machine asks for it in its own step."
+        case .topic, .session, .boardSession, .window, .agent:
+            return machineName(of: item).map { "\(row.title.text) is on \($0). ↩ goes there." }
+        case .sessionPath(let folder):
+            guard let machine = machine(named: name) else { return nil }
+            if let refusal = machine.startRefusal { return refusal }
+            if machine.runs(folder.name) { return "\(folder.name) already runs on \(name)." }
+            // The palette's `show` rules can leave out the kind that the folder is there.
+            let has = SessionChoice.launches(in: machine.sessionPaths).contains { $0.name == folder.name }
+            return has ? "This list hides the folder \(folder.name) of \(name)." : "\(name) has no folder \(folder.name)."
+        }
     }
 
     /// ⌥1–⌥9 while the machine buttons show. They take every one of these keys: one with no button would else reach the
     /// App Window behind the palette.
     func handleMachineKey(_ trigger: KeyTrigger) -> Bool {
-        guard let index = Self.machineDigits.firstIndex(of: trigger), !machineButtons.isEmpty else { return false }
+        guard let index = Self.machineDigits.firstIndex(of: trigger), machineButtons != nil else { return false }
         pickMachine(index)
         return true
     }
 
     private static let machineDigits = (1...9).map { KeyTrigger(modifiers: .option, key: .character(Character("\($0)"))) }
+}
+
+private extension PaletteMachine {
+    /// Whether a row of `folder` can go here. A machine that does not say yet what it has keeps its button: one that is
+    /// not connected, and one that still reads its folders.
+    func canTake(_ folder: String, has: Bool) -> Bool {
+        startRefusal == nil ? has || (isReadingFolders && !runs(folder)) : connectionRefusal != nil
+    }
+
+    func runs(_ session: String) -> Bool { windows.contains { $0.sessionName == session } }
+}
+
+extension PickRow where Payload == PaletteItem {
+    /// The name of the folder whose row it is in Go to….
+    var folderName: String? {
+        guard case .sessionPath(let folder)? = pick.payload?.ref else { return nil }
+        return folder.name
+    }
 }

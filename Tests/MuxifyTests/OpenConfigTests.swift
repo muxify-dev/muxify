@@ -84,7 +84,7 @@ final class OpenConfigTests: XCTestCase {
         app.palette.run("Open Config on…")
         XCTAssertEqual(app.palette.rows.map(\.title.text), ["Local", "Hetzner"])
         XCTAssertEqual(app.palette.breadcrumb, "Open Config on")
-        XCTAssertEqual(app.store.palette.machineButtons.count, 0)
+        XCTAssertNil(app.store.palette.machineButtons)
     }
 
     func testOpenConfigOnLocalOpensThisMacsFile() async throws {

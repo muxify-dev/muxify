@@ -78,8 +78,27 @@ final class GoToMachinesTests: XCTestCase {
     func testARunningSessionHidesOnlyTheFolderOfItsOwnMachine() {
         let local = machine("Local", sessions: [("game", nil)], folders: ["/l/game"])
         let m5 = machine("M5", folders: ["/m/game"])
-        XCTAssertEqual(rows([local, m5]), ["game @ Local"], "Local has the folder's Session")
+        XCTAssertEqual(rows([local, m5]), ["game @ Local", "game @ M5"], "Local runs it, so the folder row is of M5")
         XCTAssertEqual(rows([local, m5], target: "M5"), ["game @ Local", "game @ M5"], "M5 has none yet")
+        let asleep = machine("M5", folders: ["/m/game"], canStart: false)
+        XCTAssertEqual(rows([local, asleep]), ["game @ Local"], "M5 can start none")
+        let both = machine("M5", sessions: [("game", nil)], folders: ["/m/game"])
+        XCTAssertEqual(rows([local, both]), ["game @ Local", "game @ M5"], "each machine runs it")
+        XCTAssertEqual(list([local, both]).rows.map(\.kind), [.session, .session])
+        let third = machine("Hetzner", folders: ["/h/game"])
+        XCTAssertEqual(rows([local, m5, third]), ["game @ Local", "game @ M5"], "one folder row for each name")
+    }
+
+    func testAFolderIsFreeOnEachMachineThatListsNoSessionForIt() {
+        let parts = [machine("Local", sessions: [("game", nil)], folders: ["/l/game"]), machine("M5", folders: ["/m/game", "/m/site"])]
+        let goTo = GoToMachines(parts: parts, target: "Local", active: "Local")
+        XCTAssertEqual(goTo.machines(withFolder: "game", rules: .standard), ["M5"])
+        XCTAssertEqual(goTo.machines(withFolder: "none", rules: .standard), [])
+
+        let noSessions = PickRules(show: RowKind.all.subtracting([.session]))
+        XCTAssertEqual(goTo.machines(withFolder: "game", rules: noSessions), ["Local", "M5"], "the list does not show the Session")
+        let list = goTo.list([.sessions], query: "game", rules: noSessions, order: .grouped, payload: { $0 })
+        XCTAssertEqual(list.rows.map(\.pick.payload?.machine), ["Local"], "so the Target keeps the row")
     }
 
     func testTheLastSettledTopicOfAnyMachineIsFirst() {

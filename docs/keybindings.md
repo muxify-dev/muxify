@@ -423,7 +423,9 @@ as Config problems.
 
 ⎋, ⌘1–⌘5 (the Source buttons) and ⌥1–⌥9 (the machine buttons) are not configurable.
 The machine buttons show in Go to… and in the first step of New Topic and New
-Worktree while more than one Environment is shown. Move has no machine buttons, so its ⌥1–⌥3 stay as in the table. With no results, ⌘C
+Worktree while more than one Environment is shown. In Go to… a key can select a machine
+only on a folder row, or with no results; on another row the note says why it does not.
+Move has no machine buttons, so its ⌥1–⌥3 stay as in the table. With no results, ⌘C
 copies the search text.
 
 ## Find bar keybindings

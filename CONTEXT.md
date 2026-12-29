@@ -20,7 +20,7 @@ An Environment whose Topic cards the App Window's Board shows. Its show switch i
 _Avoid_: merged board, multi-host view, attached Environment (when you mean shown)
 
 **Target**:
-The Environment where a placing Action puts the new thing. It is Local when the Command Palette opens, also while the Location is on a Host, and the user can pick another Shown Environment in the Action's first step. The pick lasts until the Command Palette closes. In Go to… it is the machine where ↩ on a folder starts a Session, and a folder name that several machines have shows once, on the Target. See ADR-0150 and ADR-0151.
+The Environment where a placing Action puts the new thing. It is Local when the Command Palette opens, also while the Location is on a Host, and the user can pick another Shown Environment in the Action's first step. The pick lasts until the Command Palette closes. In Go to… it is the machine that a folder row prefers: a folder name that several machines have shows once, on the Target when the Target has the folder and does not list its Session. The machine buttons mark the machine of the highlighted row, and only a folder row or an empty list lets the user pick another one. See ADR-0150, ADR-0151 and ADR-0155.
 _Avoid_: destination, default machine, Active Environment (when you mean where the new thing goes)
 
 **Placing Action**:

@@ -2,7 +2,7 @@
 
 Decided on 2026-12-28, at Gleb's request.
 
-> Follows [ADR-0150](0150-a-placing-action-puts-the-new-thing-on-the-target.md), whose Target it uses.
+> Follows [ADR-0150](0150-a-placing-action-puts-the-new-thing-on-the-target.md), whose Target it uses. Changed by [ADR-0155](0155-the-machine-buttons-follow-the-highlighted-row.md): the machine buttons follow the highlighted row, and a folder row shows beside the folder's Session on another machine.
 
 Go to… listed the Topics, the Sessions and the folders of the Location's machine only. To reach a Topic on another machine, the user had to find its card on the Board. New Topic had buttons for the machine and Go to… had none, so two palettes that both make things worked in two ways.
 

@@ -169,7 +169,11 @@ final class WorkspaceStore {
         let aliases: [String: String]
         let generation: UUID
     }
-    @ObservationIgnored private var sessionPathLook: SessionPathLook?
+    private var sessionPathLook: SessionPathLook?
+    /// Whether `sessionPaths` can still change: a look runs, or the Host has not sent the Config that names the folders.
+    var isReadingFolders: Bool {
+        sessionPathLook?.generation == generation || (!link.isOnThisMac && remoteConfigPath == nil)
+    }
     @ObservationIgnored private var looksForSessionPathsAgain = false
 
     private func sessionPathLookEnded(_ look: SessionPathLook) {
@@ -2295,7 +2299,7 @@ final class WorkspaceStore {
     @ObservationIgnored private var serverID: String?
     @ObservationIgnored private(set) var homeDirectory = NSHomeDirectory()
     /// Where the Remote Environment's Config is, or would be.
-    @ObservationIgnored private var remoteConfigPath: String?
+    private var remoteConfigPath: String?
     /// The next `config` event looks for the SessionPaths with the Config it brings, even when its `sessions` section
     /// did not change: after connecting, and when a Command Palette opened.
     @ObservationIgnored private var findsSessionPathsOnConfig = false
