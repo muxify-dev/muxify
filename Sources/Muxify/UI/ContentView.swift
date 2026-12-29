@@ -375,7 +375,7 @@ private struct ConfigProblemsBanner: View {
                 }
                 HStack(spacing: 12) {
                     if !remote.isEmpty {
-                        Button("Open \(store.environmentName) Config") { store.openConfig() }
+                        Button("Open \(store.environmentName) Config") { store.openConfig(on: store.environmentName) }
                     }
                     if !local.isEmpty {
                         Button(remote.isEmpty ? "Open Config" : "Open Local Config") { configStore.openInEditor() }

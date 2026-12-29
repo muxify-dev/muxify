@@ -128,11 +128,11 @@ final class PaletteTopicTests: XCTestCase {
         let app = try AppHarness(self)
         try await app.showTopic("current-commands")
         let before = try app.record("current-commands")
-        for (title, step) in [("Add a Session", "Add a Session"), ("Settle Topic", "Settle"), ("Forget Topic", "Forget"), ("Rename Topic", "Rename")] {
+        for (title, step) in [("Add a Session…", "Add a Session"), ("Settle Topic…", "Settle"), ("Forget Topic…", "Forget"), ("Rename Topic…", "Rename")] {
             app.palette.run(title)
             XCTAssertEqual(app.palette.breadcrumb?.contains(step), true, "\(title) did not open its step: \(app.palette.breadcrumb ?? "none")")
             // Rename starts with the title in the field, and Back works only in an empty field.
-            if title == "Rename Topic" { app.palette.type("") }
+            if title == "Rename Topic…" { app.palette.type("") }
             app.palette.back()
             XCTAssertEqual(app.palette.query, title, "Back from \(title) did not go back to the search")
             XCTAssertNil(app.palette.breadcrumb)
@@ -148,7 +148,7 @@ final class PaletteTopicTests: XCTestCase {
         let note = "Waiting on Ana's review"
         let app = try AppHarness(self)
         try await app.showTopic("note-set")
-        app.palette.run("Set Topic Note")
+        app.palette.run("Set Topic Note…")
         XCTAssertEqual(app.palette.breadcrumb?.contains("Topic Note"), true)
         XCTAssertEqual(app.palette.query, "", "Set Topic Note did not start empty for a Topic with no Note")
         app.palette.type(note)
@@ -158,15 +158,15 @@ final class PaletteTopicTests: XCTestCase {
         XCTAssertFalse(app.palette.isOpen, "Set Topic Note did not close the palette")
 
         await app.until("the store did not read the Note") { app.store.records.first { $0.id == "note-set" }?.note == note }
-        app.palette.run("Set Topic Note")
+        app.palette.run("Set Topic Note…")
         XCTAssertEqual(app.palette.query, note, "Set Topic Note did not start with the Note")
         app.palette.type("")
         app.palette.back()
-        XCTAssertEqual(app.palette.query, "Set Topic Note")
+        XCTAssertEqual(app.palette.query, "Set Topic Note…")
         app.palette.close()
         XCTAssertEqual(try app.record("note-set")?.note, note, "Back changed the Note")
 
-        app.palette.run("Set Topic Note")
+        app.palette.run("Set Topic Note…")
         app.palette.type("")
         app.palette.accept()
         await app.sent(2)

@@ -26,6 +26,8 @@ final class AppHarness {
     private(set) var menu: MenuDriver!
     /// The Config file, which `writeConfig` changes.
     let configPath: String
+    /// The files that the app showed in this Mac's editor.
+    private(set) var editedFiles: [String] = []
     /// Every alert the store showed, as its title and text.
     private(set) var alerts: [String] = []
 
@@ -50,10 +52,12 @@ final class AppHarness {
         let tmux = tmux
         let servers = servers
         history = BrowserHistory(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent"), writeDelay: 0)
-        store = WorkspaceStore(configStore: ConfigStore(path: configPath), browserHistory: history, defaults: test.isolatedDefaults(),
+        let configStore = ConfigStore(path: configPath)
+        store = WorkspaceStore(configStore: configStore, browserHistory: history, defaults: test.isolatedDefaults(),
                                visitStore: test.isolatedVisits(), scheduler: clock,
                                terminals: terminals ?? Terminals(theme: { nil }, failure: { nil }, make: { servers.terminal($0, otherwise: tmux) }),
                                links: AppWindowLinks { [link] environment in environment.flatMap { servers.links[$0.name] } ?? servers.local ?? link })
+        configStore.showInEditor = { [unowned self] url in editedFiles.append(url.path) }
         store.start()
         // ConfigStore turns the app's one Browser History on and off; this one follows the Config the same way.
         history.setEnabled(store.config.browser.history)

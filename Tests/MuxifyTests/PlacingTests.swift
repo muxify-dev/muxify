@@ -40,7 +40,7 @@ final class PlacingTests: XCTestCase {
 
     func testTheMachineKeysPickTheTargetAndThePickLastsUntilThePaletteCloses() async throws {
         let (app, _) = try await twoEnvironments()
-        app.palette.run("New Topic")
+        app.palette.run("New Topic…")
         XCTAssertEqual(machines(app), ["Local", "Hetzner"])
         XCTAssertEqual(target(app), "Local")
 
@@ -54,18 +54,18 @@ final class PlacingTests: XCTestCase {
         app.palette.back()
         XCTAssertEqual(machines(app), [], "Commands makes nothing")
         app.palette.type("New Topic")
-        app.palette.press("command-New Topic")
+        app.palette.press("command-New Topic…")
         XCTAssertEqual(target(app), "Hetzner", "the pick lasts while the palette is open")
 
         app.palette.close()
-        app.palette.run("New Topic")
+        app.palette.run("New Topic…")
         XCTAssertEqual(target(app), "Local", "a new palette starts on Local")
     }
 
     func testOneShownEnvironmentHasNoMachineButtons() async throws {
         let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
         try await app.show(app.session("a", topic: "a"))
-        app.palette.run("New Topic")
+        app.palette.run("New Topic…")
         XCTAssertEqual(machines(app), [])
         XCTAssertFalse(try press("opt+1", app))
         app.palette.type("Ideas")
@@ -78,7 +78,7 @@ final class PlacingTests: XCTestCase {
 
     func testNewTopicOnAHostGoesThereAndOpensAddASession() async throws {
         let (app, other) = try await twoEnvironments()
-        app.palette.run("New Topic")
+        app.palette.run("New Topic…")
         XCTAssertTrue(try press("opt+2", app))
         app.palette.type("Ideas")
         app.palette.accept()
@@ -97,7 +97,7 @@ final class PlacingTests: XCTestCase {
     func testNewTopicGoesToLocalWhileTheLocationIsOnAHost() async throws {
         let (app, other) = try await twoEnvironments()
         try await visitHetzner(app)
-        app.palette.run("New Topic")
+        app.palette.run("New Topic…")
         XCTAssertEqual(target(app), "Local")
         app.palette.type("Ideas")
         app.palette.accept()
@@ -112,7 +112,7 @@ final class PlacingTests: XCTestCase {
 
     func testAFailedRequestStaysInTheStepAndSaysWhy() async throws {
         let (app, other) = try await twoEnvironments()
-        app.palette.run("New Topic")
+        app.palette.run("New Topic…")
         XCTAssertTrue(try press("opt+2", app))
         app.palette.type("Ideas")
         other.link.failsRequests = TopicFailure(kind: .tmuxFailed, phase: .nothingChanged, message: "The disk is full.")
@@ -129,7 +129,7 @@ final class PlacingTests: XCTestCase {
 
     func testAClosedPaletteMakesTheTopicAndTheAppWindowStays() async throws {
         let (app, other) = try await twoEnvironments()
-        app.palette.run("New Topic")
+        app.palette.run("New Topic…")
         XCTAssertTrue(try press("opt+2", app))
         app.palette.type("Ideas")
         app.palette.accept()
@@ -146,7 +146,7 @@ final class PlacingTests: XCTestCase {
         let (app, other) = try await twoEnvironments()
         other.link.serverCannotRun(.tooOld("muxify 1a2b3c4 1700000000"))
         await app.until("Hetzner is still live") { app.store.paletteMachines.last?.environment.state.isLive == false }
-        app.palette.run("New Topic")
+        app.palette.run("New Topic…")
         XCTAssertTrue(try press("opt+2", app))
         app.palette.type("Ideas")
         XCTAssertFalse(app.store.palette.canAccept)
@@ -181,7 +181,7 @@ final class PlacingTests: XCTestCase {
             app.store.paletteMachines.map { $0.sessionPaths.map(\.name) } == [["alpha"], ["beta"]]
         }
 
-        app.palette.run("New Worktree")
+        app.palette.run("New Worktree…")
         XCTAssertEqual(app.palette.rows.map(\.title.text), ["alpha"])
         XCTAssertTrue(try press("opt+2", app))
         XCTAssertEqual(app.palette.rows.map(\.title.text), ["beta"])

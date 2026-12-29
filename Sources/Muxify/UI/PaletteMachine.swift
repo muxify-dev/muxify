@@ -59,6 +59,14 @@ extension PaletteMachine {
     /// Why no Session can start here now. Every Host Server can start one.
     var startRefusal: String? { refusal(for: []) }
 
+    /// Why no command reaches it now, or nil when one does: a Sessions-only Host still takes a tmux command.
+    var connectionRefusal: String? {
+        switch environment.state {
+        case .live, .sessionsOnly: nil
+        case .connecting, .reconnecting, .refused, .unreachable: refusal(for: [])
+        }
+    }
+
     /// Why nothing can be made here now with `feature`, or nil when it can. Muxify uses no other machine in its place.
     func refusal(for feature: EnvironmentFeatures) -> String? {
         let name = environment.name

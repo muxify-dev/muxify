@@ -2,24 +2,24 @@ import AppKit
 import MuxifyCore
 
 enum PaletteCommand: String, CaseIterable {
-    case newTopic = "New Topic"
+    case newTopic = "New Topic…"
     case markRead = "Mark Read"
     case markUnread = "Mark Unread"
     case markAllRead = "Mark All as Read"
-    case movePane = "Move Pane"
-    case moveWindow = "Move Window"
-    case moveSession = "Move Session"
-    case movePaneWithTab = "Move Pane with Active Tab"
-    case addSession = "Add a Session"
+    case movePane = "Move Pane…"
+    case moveWindow = "Move Window…"
+    case moveSession = "Move Session…"
+    case movePaneWithTab = "Move Pane with Active Tab…"
+    case addSession = "Add a Session…"
     case newWindowIn = "New Window in…"
-    case settleTopic = "Settle Topic"
+    case settleTopic = "Settle Topic…"
     case removeSessionFromTopic = "Remove Session from Topic"
-    case forgetTopic = "Forget Topic"
+    case forgetTopic = "Forget Topic…"
     case forgetSettledOlderThan = "Forget Settled Older Than…"
-    case renameTopic = "Rename Topic"
-    case setTopicNote = "Set Topic Note"
+    case renameTopic = "Rename Topic…"
+    case setTopicNote = "Set Topic Note…"
     case clearTopicNote = "Clear Topic Note"
-    case renameWindow = "Rename a Window"
+    case renameWindow = "Rename a Window…"
     case moveTopicUp = "Move Topic Up"
     case moveTopicDown = "Move Topic Down"
     case pinTopic = "Pin"
@@ -68,11 +68,12 @@ enum PaletteCommand: String, CaseIterable {
     case newAppWindow = "New Muxify Window"
     case newWindow = "New tmux Window"
     case newSession = "New Session in This Folder"
-    case newWorktree = "New Worktree"
-    case removeWorktree = "Remove Worktree"
+    case newWorktree = "New Worktree…"
+    case removeWorktree = "Remove Worktree…"
     case settings = "Settings"
     case permissions = "Permissions"
     case openConfig = "Open Config"
+    case openConfigOn = "Open Config on…"
     case reloadConfig = "Reload Config"
     case installExtensions = "Install Extensions"
     case installCLI = "Install Command Line Tool"
@@ -90,7 +91,7 @@ enum PaletteCommand: String, CaseIterable {
     case reloadPage = "Reload Page"
     case copyURL = "Copy URL"
     case developerTools = "Show Developer Tools"
-    case clearBrowserHistory = "Clear Browser History"
+    case clearBrowserHistory = "Clear Browser History…"
 
     /// The keybinding that does what this Command does, so the row shows its shortcut.
     var keybinding: ConfigAction? {
@@ -202,7 +203,7 @@ enum PaletteCommand: String, CaseIterable {
             .noMirror("An Agent closes each Tab with muxify browser close --tab.")
         case .clearBrowserHistory:
             .noMirror("It removes a file of this Mac's app, which no Agent reads.")
-        case .settings, .openConfig, .reloadConfig, .installExtensions, .installCLI:
+        case .settings, .openConfig, .openConfigOn, .reloadConfig, .installExtensions, .installCLI:
             .noMirror("It sets up the app. An Agent edits the Config file directly.")
         case .permissions:
             .noMirror("It shows what macOS lets this Mac's Session Helper do, which no Agent changes.")
@@ -246,9 +247,31 @@ enum PaletteCommand: String, CaseIterable {
              .focusBrowser, .zoomPane, .closePane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight,
              .splitWindowDown, .equalizePanes, .chooseUnbenched, .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove,
              .moveBenchLineBelow, .replaceFromBench, .nextSession, .previousSession, .nextTopic, .previousTopic, .newAppWindow,
-             .newWindow, .newSession, .newWorktree, .removeWorktree, .settings, .permissions, .openConfig, .reloadConfig,
+             .newWindow, .newSession, .newWorktree, .removeWorktree, .settings, .permissions, .openConfig, .openConfigOn, .reloadConfig,
              .installExtensions, .installCLI, .checkForUpdates, .newTab, .closeTab, .closeOtherTabs, .closeTabs, .reopenClosedTab, .openLocation, .nextTab,
              .previousTab, .back, .forward, .reloadPage, .copyURL, .developerTools, .clearBrowserHistory: nil
+        }
+    }
+
+    /// Whether ↩ on its row opens a step that asks for something. Such a Command keeps the palette open, and its title
+    /// ends with "…" (ADR 0154).
+    var opensStep: Bool {
+        switch self {
+        case .newTopic, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .newWindowIn, .settleTopic,
+             .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .renameWindow, .chooseUnbenched,
+             .replaceFromBench, .newWorktree, .removeWorktree, .openConfigOn, .closeTabs, .clearBrowserHistory:
+            true
+        case .markRead, .markUnread, .markAllRead, .removeSessionFromTopic, .clearTopicNote, .moveTopicUp, .moveTopicDown,
+             .pinTopic, .unpinTopic, .unbench, .bench, .maximize, .restore, .maximizeTerminal, .maximizeBrowser,
+             .focusTerminal, .focusBrowser, .zoomPane, .closePane, .splitPaneRight, .splitPaneDown, .splitPaneLeft,
+             .splitPaneUp, .splitWindowRight, .splitWindowDown, .equalizePanes, .showSidebar, .hideSidebar, .useSidebarRail,
+             .useFullSidebar, .peekSidebar, .closeSidebarPeek, .switchToSessions, .switchToBoard, .showBench, .hideBench,
+             .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove, .moveBenchLineBelow, .showTerminal, .hideTerminal,
+             .showBrowser, .hideBrowser, .nextSession, .previousSession, .nextTopic, .previousTopic, .newAppWindow,
+             .newWindow, .newSession, .settings, .permissions, .openConfig, .reloadConfig, .installExtensions, .installCLI,
+             .checkForUpdates, .newTab, .closeTab, .closeOtherTabs, .reopenClosedTab, .openLocation, .nextTab,
+             .previousTab, .back, .forward, .reloadPage, .copyURL, .developerTools:
+            false
         }
     }
 
@@ -309,6 +332,7 @@ extension CommandPalette {
                 return !store.changingTopic && ([store.sessionPaths] + store.shownEnvironments.map(\.sessionPaths)).joined()
                     .contains { !$0.layout.worktrees.isEmpty }
             case .removeWorktree: return !store.changingTopic
+            case .openConfigOn: return !store.changingTopic && store.paletteMachines.count > 1
             case .nextSession, .previousSession, .nextTopic, .previousTopic:
                 guard let step = command.keybinding?.step else { return false }
                 return store.stepTarget(step.level, step.direction) != nil
@@ -379,12 +403,7 @@ extension CommandPalette {
             DispatchQueue.main.async { store.perform(action) }
             return
         }
-        switch command {
-        case .newTopic, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .newWindowIn, .settleTopic,
-             .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .renameWindow, .chooseUnbenched, .replaceFromBench, .clearBrowserHistory,
-             .newWorktree, .removeWorktree, .closeTabs: break
-        default: close()
-        }
+        if !command.opensStep { close() }
         switch command {
         case .markRead: store.markCurrentRead()
         case .markUnread: store.changeRead(.unread, in: store.currentReadTarget)
@@ -437,6 +456,7 @@ extension CommandPalette {
         case .settings: store.onOpenSettings?()
         case .permissions: store.onOpenPermissions?()
         case .openConfig: store.openConfig()
+        case .openConfigOn: store.presentOpenConfig(keepingHistory: true)
         case .reloadConfig: store.reloadConfig()
         case .installExtensions: ExtensionsModel.shared.update()
         case .installCLI: CommandLineToolInstaller.run()

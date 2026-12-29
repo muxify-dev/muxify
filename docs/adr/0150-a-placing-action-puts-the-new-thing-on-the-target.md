@@ -4,6 +4,8 @@ Decided on 2026-12-28, at Gleb's request.
 
 > Changes one rule of [ADR-0142](0142-the-terminal-follows-the-locations-environment.md): a placing Action does not always go through the Active Environment's link. Follows [ADR-0149](0149-each-place-names-the-host-of-what-it-shows.md).
 
+> **Changed by [ADR-0154](0154-an-ellipsis-marks-a-command-that-asks-first.md):** the two Commands are named New Topic… and New Worktree….
+
 With several Environments shown, New Topic and New Worktree made the new thing on the machine of the Location. The user looks at a Host's Topic, thinks of new work, and gets a Topic on that Host. Most new work starts on this Mac, and the step gave no choice.
 
 ## Decision

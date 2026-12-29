@@ -22,7 +22,7 @@ Guards: `Sources/Muxify/Topics/*` `Sources/Muxify/UI/Bench*` `Sources/Muxify/UI/
 
 - Look at the Topics page of the Sidebar.
 - Press a card's header, or drag a card or a Window row.
-- Run New Topic, Bench, Unbench, Settle or Forget from Commands, or from a row action in Go to….
+- Run New Topic…, Bench, Unbench, Settle Topic… or Forget Topic… from Commands, or from a row action in Go to….
 - Run `muxify topic ...` in a Pane, or set the tmux Topic option on a Session.
 
 ## Driving it with the verify harness

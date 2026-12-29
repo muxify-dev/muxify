@@ -127,8 +127,11 @@ the named Topic, Session, Window or Agent.
 Mark All as Read clears all Topic and Agent Unread marks in the Active Environment
 and appears when either kind of mark is set.
 
-Commands also lists Move Pane, Move Window, Move Session, Move Pane with Active
-Tab, Add a Session, Settle Topic, and Unbench or Bench. These use
+A Command whose name ends in "…" asks something first. Each other Command runs
+at once.
+
+Commands also lists Move Pane…, Move Window…, Move Session…, Move Pane with Active
+Tab…, Add a Session…, Settle Topic…, and Unbench or Bench. These use
 the current item and appear when that item is available. Back returns from an input
 step to the Commands search.
 
@@ -138,8 +141,8 @@ on the card of the current Board Session. Move Topic Up and Move Topic Down also
 move the card of the current Board Session, and appear only when the card can
 move that way: among the cards with its Pin, or across the Bench line. Raise and Lower the Bench line appear while a card is there to pass.
 
-Commands also lists Set Topic Note, and Clear Topic Note while the Active Topic
-has a Topic Note. Set Topic Note opens one field that starts with the current
+Commands also lists Set Topic Note…, and Clear Topic Note while the Active Topic
+has a Topic Note. Set Topic Note… opens one field that starts with the current
 Note. ↩ writes the Note, and ↩ on an empty field clears it. ⎋ changes nothing.
 Clear Topic Note runs at once. The actions menu of a Topic row has both, and
 the context menu of a Topic card has Set Topic Note… and Clear Topic Note.
@@ -196,7 +199,9 @@ its Terminal, or to its Browser when its Terminal is hidden. If a
 numbered position does not exist, the shortcut does nothing.
 
 Use **Muxify → Open Config** to open `~/.config/muxify/config.yaml` (or
-`$XDG_CONFIG_HOME/muxify/config.yaml`). This example lists every configurable
+`$XDG_CONFIG_HOME/muxify/config.yaml`). While more than one machine is shown, it
+opens the file of this Mac: [Open Config on…](configuration.md#the-config-of-each-machine)
+opens another one. This example lists every configurable
 action, keeps the default bindings, and assigns optional next/previous shortcuts:
 
 ```yaml

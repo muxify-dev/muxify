@@ -3,6 +3,18 @@
 Muxify reads `~/.config/muxify/config.yaml` (or
 `$XDG_CONFIG_HOME/muxify/config.yaml`). Use **Muxify → Open Config** to edit it.
 
+## The Config of each machine
+
+While one machine is shown, **Open Config**, in Commands and in the Muxify menu,
+opens that machine's Config. While more than one is shown, it opens the Config of
+this Mac, also while the App Window is on a Host.
+
+The Command **Open Config on…** shows only while more than one machine is shown.
+It asks for the machine. A Host's Config opens in that Host's `$VISUAL` or
+`$EDITOR`, in a new tmux Window, and the App Window goes there. Muxify says why
+when it cannot open it: the Host is not connected, has no Config of its own, or
+has no tmux Session for the Window.
+
 ## Choose the Config for one launch
 
 Set `MUXIFY_CONFIG` to the path of a Config file to use it in place of the XDG
@@ -1460,7 +1472,7 @@ Without `command_palettes`, Muxify has two palettes. **Commands** opens on
 - `windows`, shown with nothing typed only when theirs is the only Source button on.
 - `agents`: those that need you (blocked, failed or unread), then working ones,
   then the rest.
-- `commands`: Commands such as New Topic, New Muxify Window, Reload Config
+- `commands`: Commands such as New Topic…, New Muxify Window, Reload Config
   and Browser commands. A Command acts on no result. The palette lists only the
   Commands that apply now. When it hides one Command of a pair, such as Bench
   and Unbench or Show Bench and Hide Bench, the other one also matches the
@@ -1619,12 +1631,12 @@ default `tiebreak`.
 
 A Muxify Worktree is a Worktree that Muxify made and remembers, in a Topic or not
 ([ADR 0062](adr/0062-a-muxify-worktree-can-exist-without-a-topic.md)). Add a Session
-with New Worktree makes one for a Topic. **New Worktree** in the Commands palette, or
+with New Worktree makes one for a Topic. **New Worktree…** in the Commands palette, or
 `muxify worktree create <name>`, makes one with a No Topic Session `<repository>/<name>`
 in it: choose the checkout to start from, type the name, then choose the start. HEAD
 makes the branch `<name>`, or checks it out when it exists; a ref makes it there; a
-branch row checks out that branch. **Remove Worktree**, or `muxify worktree remove`,
-lists the Muxify Worktrees of the App Window's Environment. ↩ removes one that no
+branch row checks out that branch. **Remove Worktree…** lists the Muxify Worktrees of
+every shown machine; `muxify worktree remove` removes one of its own machine. ↩ removes one that no
 Session uses; ⌘↩ also stops the Sessions that use it. The Force row removes it with
 changes, or after a failed preDelete hook. The branch always stays, and a Topic
 keeps its Sessions in the removed Worktree, so that Reopen makes the Worktree
@@ -1704,7 +1716,7 @@ Window's keybindings.
 Muxify reads the remote file when it connects, on **Reload Config** (⌘⇧,), and
 each time a palette opens; it doesn't watch it. A syntax error keeps the last
 good remote Config, and its problems show in that App Window with the host in
-front of the path. **Open Config** there opens the remote file in the remote's
+front of the path. [Open Config](#the-config-of-each-machine) opens the remote file in the remote's
 `$VISUAL` or `$EDITOR` in a new tmux Window.
 
 A remote Config can name [Config Overrides](#config-overrides) too. They are
@@ -1760,7 +1772,7 @@ Suggestions. On its first launch after the update, Muxify imports the
 `browser-history.json` of an older Muxify and renames it to
 `browser-history.json.migrated`.
 
-The Command **Clear Browser History** asks for a time: Last hour, Last 6 hours,
+The Command **Clear Browser History…** asks for a time: Last hour, Last 6 hours,
 Last day, Last 3 days, Last 7 days, or All time. The row that you choose clears
 at once. Browser History then forgets each visit in that time, and a page with
 no visit left. All time removes every page. Esc changes nothing.

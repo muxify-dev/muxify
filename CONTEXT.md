@@ -24,7 +24,7 @@ The Environment where a placing Action puts the new thing. It is Local when the 
 _Avoid_: destination, default machine, Active Environment (when you mean where the new thing goes)
 
 **Placing Action**:
-An Action that makes a new thing on the Target: New Topic and New Worktree. After the Action, the App Window visits the Target. New Session in This Folder is not one, because it starts beside the selected Window. See ADR-0150.
+An Action that makes a new thing on the Target: New Topic… and New Worktree…. After the Action, the App Window visits the Target. New Session in This Folder is not one, because it starts beside the selected Window. See ADR-0150.
 _Avoid_: create Action, remote Action
 
 **Order hold**:
@@ -183,7 +183,7 @@ A project's `.worktree.json`: the files Muxify copies or links into a new Muxify
 _Avoid_: worktree config, sync config
 
 **Untitled Topic**:
-A Topic that has no title yet. A rename gives it one. New Topic does not make one: it needs a title, as `topic new` does.
+A Topic that has no title yet. A rename gives it one. New Topic… does not make one: it needs a title, as `topic new` does.
 _Avoid_: draft, scratch, temp Topic
 
 **Active Topic**:
@@ -514,7 +514,7 @@ The popover that the Update Button opens in its own App Window, with the update'
 _Avoid_: update dialog, update alert, update sheet
 
 **Command**:
-An entry in the Commands Source that starts an app operation or an Action on the current Pane, Window, Session, Topic or Tab. It uses the current item without requiring a search result first.
+An entry in the Commands Source that starts an app operation or an Action on the current Pane, Window, Session, Topic or Tab. It uses the current item without requiring a search result first. A name that ends in "…" opens a step that asks something first. A name without it runs at once. See ADR-0154.
 _Avoid_: Action (when nothing is acted on), menu item, operation
 
 **Partner**:

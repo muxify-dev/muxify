@@ -30,10 +30,10 @@ final class CommandRankingTests: XCTestCase {
              ["Bench", "Show Bench", "Raise the Bench line", "Lower the Bench line", "Move Bench Line Above", "Move Bench Line Below",
               "Replace from Bench…", "Choose Unbenched…"]),
             ("above the line", aboveTheLine, "unbench", ["Bench", "Choose Unbenched…"]),
-            ("Pinned", pinned, "pin", ["Unpin", "Set Topic Note", "Clear Topic Note"]),
+            ("Pinned", pinned, "pin", ["Unpin", "Set Topic Note…", "Clear Topic Note"]),
             ("nothing to Mark Read", layout + [.markRead, .unbench, .hideBench, .unpinTopic], "read", ["Mark Unread", "Mark All as Read"]),
             ("both Mark Read and Mark Unread show", layout + [.unbench, .hideBench, .unpinTopic], "read",
-             ["Mark Read", "Mark All as Read", "Reload Config", "Reload Page", "Rename a Window", "Mark Unread"]),
+             ["Mark Read", "Mark All as Read", "Reload Config", "Reload Page", "Rename a Window…", "Mark Unread"]),
             ("on the Bench", onTheBench, "show bench", ["Hide Bench"]),
             ("on the Bench", onTheBench, "show", ["Hide Sidebar", "Hide Bench", "Hide Terminal", "Hide Browser", "Show Next Session"]),
         ]
@@ -51,7 +51,7 @@ final class CommandRankingTests: XCTestCase {
     func testTheLastRunOrdersOnlyCommandsWithAnEqualScore() {
         let runs: [PaletteCommand: Date] = [.moveTopicUp: Date(timeIntervalSince1970: 2), .moveSession: Date(timeIntervalSince1970: 1)]
         XCTAssertEqual(Array(titles("move", hiding: aboveTheLine, runs: runs).prefix(4)),
-                       ["Move Topic Up", "Move Session", "Move Pane", "Move Window"])
+                       ["Move Topic Up", "Move Session…", "Move Pane…", "Move Window…"])
         XCTAssertEqual(titles("bench", hiding: onTheBench, runs: [.chooseUnbenched: Date()]).last, "Choose Unbenched…",
                        "a recent run does not lift a weaker match")
     }
