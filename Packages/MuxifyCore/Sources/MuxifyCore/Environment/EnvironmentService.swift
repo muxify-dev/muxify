@@ -69,7 +69,7 @@ public struct EnvironmentService: Sendable {
             case .removeWorktree(let worktree, let kill, let force):
                 return removeWorktree(request, worktree, kill: kill, force: force, client: client)
             case .editTabs(let edits): return editTabs(request, edits)
-            case .forgetSettled(let days, let asOf): return forgetSettled(olderThan: days, asOf: asOf, client: client)
+            case .forgetSettled(let days, let asOf, let topics): return forgetSettled(olderThan: days, asOf: asOf, topics: topics, client: client)
             default: return edit(request, client: client)
             }
         }

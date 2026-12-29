@@ -350,6 +350,22 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(try records().map(\.id), ["fifteen"], "Settled 15 days before now but 14 before asOf: kept")
     }
 
+    func testForgetSettledWithAListForgetsOnlyTheListedTopicsThatAreStillSettledSinceThen() throws {
+        let long = "2020-01-01T10:00:00Z", again = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600))
+        try TopicStore(paths: paths).write { transaction in
+            for (id, settledAt) in [("listed", long), ("unlisted", long), ("settled-again", again), ("reopened", nil)] {
+                var record = TopicRecord(id: id, title: id)
+                record.settledAt = settledAt
+                try transaction.create(record)
+            }
+        }
+        let listed = ["listed", "settled-again", "reopened", "gone"].map { SettledTopic(id: $0, settledAt: long) }
+        let response = service().handle(EnvironmentRequest(.forgetSettled(olderThan: 14, asOf: Date(), topics: listed)))
+        guard case .topics(let forgotten) = response else { return XCTFail("\(response)") }
+        XCTAssertEqual(forgotten.map(\.id), ["listed"])
+        XCTAssertEqual(Set(try records().map(\.id)), ["unlisted", "settled-again", "reopened"])
+    }
+
     func testAPathThroughASymlinkFindsTheSessionPathThatTheConfigNames() throws {
         // The Config names the SessionPaths through dev, a symlink to work, as ~/Dev can be; the CLI gives the real path.
         let dev = root.appendingPathComponent("dev")

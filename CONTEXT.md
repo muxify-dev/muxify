@@ -219,7 +219,7 @@ To remove a Topic for good, at any time, so that it can never be Reopened. Its l
 _Avoid_: archive, delete, purge
 
 **Forget Settled Older Than…**:
-A Command that Forgets, in one step, every Settled Topic that was Settled more than a number of days ago. The user types the number; `topics.forget_settled_older_than` gives the first value, 14 when not set. A Topic whose card says "14 days ago" stays and one that says "15 days ago" goes. The Worktrees of these Topics stay. Muxify never runs it by itself.
+A Command that Forgets, in one step, every Settled Topic that was Settled more than a number of days ago, in every Shown Environment (ADR-0153). The confirm step lists the Topics, and each machine forgets the Topics of that list and no others. The user types the number; `topics.forget_settled_older_than` gives the first value, 14 when not set. A Topic whose card says "14 days ago" stays and one that says "15 days ago" goes. The Worktrees of these Topics stay. Muxify never runs it by itself.
 _Avoid_: prune, clean up, auto-forget
 
 **Dormant**:
@@ -357,7 +357,7 @@ _Avoid_: dismiss Status
 An Action that marks a Topic or eligible Agents in its named target Unread. Its Command and shortcut target the current Window or its Zoomed Pane, or the Topic mark on an Empty Topic page.
 
 **Mark All as Read**:
-A Command that clears Unread for all Topics and Agents in the Active Environment, including hidden, Benched and Settled Topics.
+A Command that clears Unread for all Topics and Agents in every Shown Environment, including hidden, Benched and Settled Topics. A machine that is not connected is left out, and a Pill says so. With one Shown Environment, it acts on that one. See ADR-0153.
 
 **Notification**:
 A mark that Muxify shows because an Agent is Unread, or is blocked, such as the mark on its Topic. Its type is the Status: done, failed or blocked.

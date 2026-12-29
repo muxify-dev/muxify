@@ -2,7 +2,7 @@ import AppKit
 import MuxifyCore
 import Observation
 
-/// Remove Worktree: the Muxify Worktrees of the App Window's Environment, read when the step opens (ADR 0062).
+/// Remove Worktree: the Muxify Worktrees of every shown machine, read when the step opens (ADR 0062, ADR 0153).
 @MainActor @Observable
 final class RemoveWorktreeDraft {
     enum Rows {
@@ -10,7 +10,8 @@ final class RemoveWorktreeDraft {
         case failed(String)
         case ready([MuxifyWorktreeSummary])
     }
-    var rows: Rows = .loading
+    /// Each machine loads and fails alone. One that answers goes to the end, so its rows come below those that show.
+    var rows: [OnMachine<Rows>] = []
 }
 
 extension CommandPalette {
@@ -34,15 +35,38 @@ extension CommandPalette {
 
     /// Remove Worktree's first step: one row for each Muxify Worktree, with its branch, folder and state.
     func removeWorktreeRows(_ draft: RemoveWorktreeDraft, query: String, rules: PickRules) -> PickList<PaletteItem> {
-        guard case .ready(let worktrees) = draft.rows else { return .empty }
-        let rows = worktrees.map { worktree in
-            PickCandidate(id: "muxify-worktree-" + worktree.id, kind: .muxifyWorktree, title: worktree.name,
-                          fields: [.detail(worktree.branch + " · " + worktree.path)],
-                          trailing: worktree.topic.map { worktree.state.rawValue + " · " + $0 } ?? worktree.state.rawValue,
-                          pick: .available(PaletteItem(ref: .choice(.muxifyWorktree(worktree.id)))))
+        let machines = machines
+        let rows = draft.rows.flatMap { list -> [PickCandidate<PaletteItem>] in
+            guard case .ready(let worktrees) = list.value else { return [] }
+            return worktrees.map { worktree in
+                PickCandidate(id: "muxify-worktree-" + worktree.id + idSuffix(of: list.machine), kind: .muxifyWorktree, title: worktree.name,
+                              fields: hostFields(of: list.machine, in: machines) + [.detail(worktree.branch + " · " + worktree.path)],
+                              trailing: worktree.topic.map { worktree.state.rawValue + " · " + $0 } ?? worktree.state.rawValue,
+                              pick: .available(PaletteItem(ref: .choice(.muxifyWorktree(OnMachine(machine: list.machine, value: worktree.id))))))
+            }
         }
         return FuzzyRanker.list([PickSectionInput(id: "worktrees", rule: .ranked(showsWhenEmpty: true), candidates: rows)],
                                 query: FuzzyQuery(query), rules: rules)
+    }
+
+    /// Why a machine's Worktrees are missing, then what the lists that came say together.
+    func removeWorktreeNote(_ draft: RemoveWorktreeDraft) -> String? {
+        let several = machines.count > 1
+        var notes = store?.reach(.worktrees).leftOut.map(\.sentence) ?? []
+        var loading: [String] = [], empty = 0
+        for list in draft.rows {
+            switch list.value {
+            case .loading: loading.append(list.machine)
+            case .failed(let message): notes.append(several ? "\(list.machine): \(message)" : message)
+            case .ready(let worktrees): if worktrees.isEmpty { empty += 1 }
+            }
+        }
+        if !loading.isEmpty {
+            let machines = loading.count == draft.rows.count ? "" : " of " + loading.formatted()
+            notes.append("Reading the Muxify Worktrees\(machines)…")
+        }
+        if !draft.rows.isEmpty, empty == draft.rows.count { notes.append("Muxify made no Worktree here yet.") }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
     /// The confirm step of Remove Worktree: what goes, what stays, the Sessions that ⌘↩ stops, and Force.
@@ -67,15 +91,26 @@ extension CommandPalette {
         return rows
     }
 
+    /// Asks each machine that serves Worktrees and has no list yet, now and each time a machine connects while the
+    /// step lives. An answer goes to the draft also while the confirm step shows, so ⌫ goes back to the full list.
     func loadRemoveWorktrees(_ draft: RemoveWorktreeDraft) {
         guard let store else { return }
-        let token = invocation
-        Task {
-            let result = await store.listWorktrees()
-            guard self.invocation == token else { return }
-            switch result {
-            case .success(let worktrees): draft.rows = .ready(worktrees)
-            case .failure(let failure): draft.rows = .failed(failure.message)
+        let names = withObservationTracking {
+            store.reach(.worktrees).machines.map(\.environment.name)
+        } onChange: { [weak self, weak draft] in
+            Task { @MainActor in
+                if let self, let draft { self.loadRemoveWorktrees(draft) }
+            }
+        }
+        for name in names where !draft.rows.contains(where: { $0.machine == name }) {
+            draft.rows.append(OnMachine(machine: name, value: .loading))
+            Task {
+                let rows: RemoveWorktreeDraft.Rows = switch await store.listWorktrees(on: name) {
+                case .success(let worktrees): .ready(worktrees)
+                case .failure(let failure): .failed(failure.message)
+                }
+                draft.rows.removeAll { $0.machine == name }
+                draft.rows.append(OnMachine(machine: name, value: rows))
             }
         }
     }

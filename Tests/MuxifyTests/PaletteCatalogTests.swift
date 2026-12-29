@@ -327,9 +327,9 @@ final class PaletteCatalogTests: XCTestCase {
         draft.starts = .ready([WorktreeStartChoice(branch: "main", checkedOutAt: "/work/game/main"),
                                WorktreeStartChoice(branch: "feature", checkedOutAt: nil)])
         let removing = RemoveWorktreeDraft()
-        removing.rows = .ready([MuxifyWorktreeSummary(record: MuxifyWorktreeRecord(repository: "/work/game", name: "fix",
+        removing.rows = [OnMachine(machine: "Local", value: .ready([MuxifyWorktreeSummary(record: MuxifyWorktreeRecord(repository: "/work/game", name: "fix",
                                                                                    path: "/trees/game/fix", branch: "fix", base: "abc"),
-                                                      state: .clean, sessions: [], topic: nil)])
+                                                      state: .clean, sessions: [], topic: nil)]))]
         // New Worktree lists the WorkspaceStore's SessionPaths, which only discovery fills: none here to check.
         for (list, flow, query) in [(ActionList.worktreeStart, PaletteFlow.worktreeStart(draft), ""), (.removeWorktree, .removeWorktree(removing), "")] {
             narrowed.palette.query = query

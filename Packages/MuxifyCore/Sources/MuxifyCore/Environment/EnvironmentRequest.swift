@@ -333,7 +333,9 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// Forgets every Settled Topic that was Settled more than `olderThan` days before `asOf`, as `SettledAge` counts
     /// days, with one write of the records. It keeps their Worktrees, and a Settled Topic has no live Session to stop.
     /// The palette sends the time at which it listed the Topics, so it forgets the set the user reviewed; nil is now.
-    case forgetSettled(olderThan: Int, asOf: Date?)
+    /// With `topics`, the ones that it listed, it forgets those that are Settled since the same time as in the list, and
+    /// does not count days: a Host's time zone can differ. An older Host ignores `topics`.
+    case forgetSettled(olderThan: Int, asOf: Date?, topics: [SettledTopic]? = nil)
     /// Moves the target Session, Window or Pane. A Pane in a shared Window leaves the other Panes there.
     case move(to: TopicDestination)
     /// Takes the target's Session out of its Topic. The Topic forgets it, so Reopen does not make it again.
@@ -505,6 +507,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     private enum ForgetSettledCodingKeys: String, CodingKey {
         case olderThan = "older_than"
         case asOf = "as_of"
+        case topics
     }
     private enum KillPaneCodingKeys: String, CodingKey { case ifIdle = "if_idle" }
     private enum EditTabsCodingKeys: String, CodingKey { case _0 = "edits" }

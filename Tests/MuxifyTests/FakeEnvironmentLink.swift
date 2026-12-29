@@ -255,9 +255,13 @@ final class FakeEnvironmentLink: EnvironmentLink {
     /// What every request fails with, in place of its run.
     var failsRequests: TopicFailure?
 
+    /// Answers a request in place of its run, when it returns a response. A test waits in it to hold a request.
+    var interceptsRequest: ((EnvironmentRequest) async -> EnvironmentResponse?)?
+
     /// Runs the request in the store's service when the link has one, on the main thread; else answers `requestAnswer`.
     func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
         requests.append(request)
+        if let response = await interceptsRequest?(request) { return response }
         if let failsRequests { return .failed(failsRequests) }
         if let local {
             services.append(local)

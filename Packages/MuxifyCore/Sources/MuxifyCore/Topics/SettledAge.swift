@@ -35,6 +35,39 @@ public enum SettledAge {
             .sorted { $0.1 < $1.1 }
             .map(\.0)
     }
+
+    /// The Topics of `listed` that did not change since: a Reopened one stays, also when it was Settled again. Oldest
+    /// first.
+    public static func settled(_ listed: [SettledTopic], in records: [TopicRecord]) -> [TopicRecord] {
+        let listed = Set(listed)
+        return records.compactMap { record in record.settledDate.map { (record, $0) } }
+            .filter { SettledTopic($0.0).map(listed.contains) == true }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
+    }
+}
+
+/// A Settled Topic as the user saw it in a list: `settledAt` is the record's own text, so it is equal only while the
+/// Topic is still Settled since that time.
+public struct SettledTopic: Codable, Hashable, Sendable {
+    public let id: String
+    public let settledAt: String
+
+    public init(id: String, settledAt: String) {
+        self.id = id
+        self.settledAt = settledAt
+    }
+
+    /// Nil for an open Topic.
+    public init?(_ record: TopicRecord) {
+        guard let settledAt = record.settledAt else { return nil }
+        self.init(id: record.id, settledAt: settledAt)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case settledAt = "settled_at"
+    }
 }
 
 extension TopicRecord {

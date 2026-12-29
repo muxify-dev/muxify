@@ -68,7 +68,7 @@ final class PaletteTopicTests: XCTestCase {
                        "the confirm step lists other Topics than the two old ones")
         store.palette.acceptSelected(commandReturn: store.palette.requiresCommandReturn)
         let request = await sent(1, on: link, by: store)
-        guard case .forgetSettled(olderThan: 14, _)? = request?.command else { return XCTFail("\(String(describing: request))") }
+        guard case .forgetSettled(olderThan: 14, _, _)? = request?.command else { return XCTFail("\(String(describing: request))") }
         XCTAssertEqual(try app.topics.read().records.map(\.id), ["new"], "Forget Settled did not remove only the two old Topics")
     }
 
