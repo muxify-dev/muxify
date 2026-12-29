@@ -8,7 +8,7 @@ With several Environments shown, Mark All as Read, Forget Settled Older Than… 
 
 ## Decision
 
-These rules apply to Mark All as Read, Forget Settled Older Than… and Remove Worktree while more than one Environment is shown. With one, each Command does and says what it did before.
+These rules apply to Mark All as Read, Forget Settled Older Than… and Remove Worktree while more than one Environment is shown. With one, each Command looks and says what it did before, and Forget Settled still sends its list, so the machine forgets exactly the Topics that the user reviewed.
 
 - **The Command acts on every Shown Environment**, with no picker. An Environment that is hidden in the Environment menu gets nothing.
 - **A machine that is not live, or does not serve the Command, is left out.** The Command acts on the others and names the one it left out, with the reason. A left-out machine gets no request, now or later.
