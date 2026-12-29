@@ -298,6 +298,7 @@ extension CommandPalette {
 
     var stepNote: String? {
         guard let store else { return nil }
+        if let lockNote { return lockNote }
         if let placingNote { return placingNote }
         guard let flow else {
             guard case .command(let command)? = selected(in: results)?.pick.payload?.ref, let title = command.commandReturnTitle else { return folderNote }

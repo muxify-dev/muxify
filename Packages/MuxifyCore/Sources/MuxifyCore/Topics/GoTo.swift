@@ -87,7 +87,7 @@ public struct GoToInput {
     public func sections<Payload>(_ sources: [PaletteSource], ranksSetAside: Bool = false,
                                   payload: (GoToTarget) -> Payload,
                                   others: (PaletteSource) -> [PickSectionInput<Payload>] = { _ in [] }) -> [PickSectionInput<Payload>] {
-        alone.sections(sources, ranksSetAside: ranksSetAside, payload: { payload($0.target) }, others: others)
+        alone.sections(sources, ranksSetAside: ranksSetAside, rules: .standard, payload: { payload($0.target) }, others: others)
     }
 
     /// The list of this machine alone, as a Host gives it.

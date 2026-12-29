@@ -26,8 +26,8 @@ final class PlacingTests: XCTestCase {
         await app.until("the Location did not go to b") { app.store.activeEnvironment == self.hetzner && app.store.board.activeTopic == .topic("b") }
     }
 
-    private func machines(_ app: AppHarness) -> [String] { app.store.palette.machineButtons.map(\.environment.name) }
-    private func target(_ app: AppHarness) -> String? { app.store.palette.placingMachine?.environment.name }
+    private func machines(_ app: AppHarness) -> [String] { app.store.palette.machineButtons?.machines.map(\.name) ?? [] }
+    private func target(_ app: AppHarness) -> String? { app.store.palette.machineButtons?.marked }
 
     @discardableResult
     private func press(_ keys: String, _ app: AppHarness) throws -> Bool {
@@ -220,6 +220,34 @@ final class PlacingTests: XCTestCase {
         await app.until("the look did not find the folder") { app.store.paletteMachines.last?.sessionPaths.map(\.name) == ["site"] }
     }
 
+    /// Makes these folders in `root`, which each machine's own Config names.
+    private func giveFolders(local: [String], host: [String], to other: OtherEnvironment, _ app: AppHarness, in root: TestDirectory) async throws {
+        for folder in local.map({ "local/" + $0 }) + host.map({ "host/" + $0 }) {
+            try FileManager.default.createDirectory(at: root.url.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        app.link.sessionPathAnswer = { SessionPathDiscovery.output(for: $0) }
+        other.link.sessionPathAnswer = { SessionPathDiscovery.output(for: $0) }
+        try app.writeConfig("sessions:\n  paths:\n    - path: \(root.url.path)/local/*\n")
+        app.store.refreshSessionPaths()
+        other.link.send(.config(.host(HostConfig(path: "/home/u/.config/muxify/config.yaml", home: "/home/u",
+                                                 text: "sessions:\n  paths:\n    - path: \(root.url.path)/host/*\n"))))
+        await app.until("the looks did not find the folders") {
+            app.store.paletteMachines.map { Set($0.sessionPaths.map(\.name)) } == [Set(local), Set(host)] && self.hasReadFolders(app)
+        }
+    }
+
+    private func hasReadFolders(_ app: AppHarness) -> Bool { !app.store.paletteMachines.contains(where: \.isReadingFolders) }
+
+    /// Opens Go to… with `query`, and waits until every machine has read its folders again.
+    private func openGoTo(_ app: AppHarness, _ query: String) async {
+        openGoTo(app)
+        app.palette.type(query)
+        await app.until("the looks did not end") { self.hasReadFolders(app) }
+    }
+
+    private func live(_ app: AppHarness) -> Set<String>? { app.store.palette.machineButtons?.live }
+    private func highlighted(_ app: AppHarness) -> String? { app.store.palette.selected(in: app.store.palette.results)?.id }
+
     private func openGoTo(_ app: AppHarness) { app.store.palette.toggle(app.store.config.goToPalette) }
 
     func testGoToListsTheTopicsOfEveryMachineAndGoesToTheirs() async throws {
@@ -290,7 +318,174 @@ final class PlacingTests: XCTestCase {
         app.store.palette.toggleSource(.sessions)
         XCTAssertEqual(machines(app), [], "with Topics alone, no row makes anything")
         app.store.palette.toggleSource(.sessions)
+        XCTAssertEqual(machines(app), ["Local", "Hetzner"])
+    }
+
+    // MARK: The lock
+
+    func testATopicLocksTheButtonsOnItsMachineAndTheNoteSaysWhy() async throws {
+        let (app, _) = try await twoEnvironments()
+        for (topic, machine, other) in [("topic-a", "Local", "opt+2"), ("topic-b-on-Hetzner", "Hetzner", "opt+1")] {
+            openGoTo(app)
+            app.store.palette.selectedID = topic
+            XCTAssertEqual(target(app), machine)
+            XCTAssertEqual(live(app), [])
+
+            XCTAssertTrue(try press(other, app), "the key must not reach the App Window")
+            XCTAssertEqual(target(app), machine)
+            XCTAssertEqual(highlighted(app), topic)
+            XCTAssertEqual(app.palette.note, "\(topic == "topic-a" ? "a" : "b") is on \(machine). ↩ goes there.")
+            app.store.palette.move(1, in: app.store.palette.results)
+            XCTAssertNotEqual(app.palette.note?.hasSuffix("↩ goes there."), true, "the note goes with the next move")
+            app.palette.close()
+        }
+    }
+
+    func testASessionAndAWindowLockTheButtonsOnTheirMachine() async throws {
+        let (app, _) = try await twoEnvironments()
+        openGoTo(app)
+        app.store.palette.toggleSource(.windows)
+        app.palette.type("a")
+        let rows = app.palette.rows.filter { [.session, .topicSession, .window].contains($0.kind) }
+        XCTAssertEqual(Set(rows.map(\.kind)), [.topicSession, .window])
+        for row in rows {
+            app.store.palette.selectedID = row.id
+            XCTAssertEqual(target(app), row.id.hasSuffix("-on-Hetzner") ? "Hetzner" : "Local", row.id)
+            XCTAssertEqual(live(app), [], row.id)
+        }
+    }
+
+    func testACommandLocksTheButtonsWithNoMachineAndNoResultFreesThem() async throws {
+        let (app, _) = try await twoEnvironments()
+        openGoTo(app)
+        app.store.palette.toggleSource(.commands)
+        app.palette.type("New Topic…")
+        XCTAssertEqual(highlighted(app), "command-New Topic…")
+        XCTAssertNil(target(app))
+        XCTAssertEqual(live(app), [])
+        XCTAssertTrue(try press("opt+2", app))
+        XCTAssertEqual(app.palette.note, "A Command that needs a machine asks for it in its own step.")
+
+        app.palette.type("zzzzqqqq")
+        XCTAssertEqual(app.palette.rowIDs, [])
+        XCTAssertEqual(target(app), "Local", "the key on a Command picked nothing")
+        XCTAssertEqual(live(app), ["Local", "Hetzner"])
         XCTAssertTrue(try press("opt+2", app))
         XCTAssertEqual(target(app), "Hetzner")
+    }
+
+    func testAFolderOfBothMachinesKeepsTheHighlightAndThePickWaitsWhileTheButtonsAreLocked() async throws {
+        let root = try ownState()
+        let (app, other) = try await twoEnvironments()
+        try await giveFolders(local: ["site", "site-docs"], host: ["site", "site-docs"], to: other, app, in: root)
+        await openGoTo(app, "")
+        let docs = try XCTUnwrap(app.palette.rows.first { $0.title.text == "site-docs" })
+        app.store.palette.selectedID = docs.id
+        XCTAssertEqual(target(app), "Local")
+        XCTAssertEqual(live(app), ["Local", "Hetzner"])
+
+        XCTAssertTrue(try press("opt+2", app))
+        XCTAssertEqual(highlighted(app)?.hasSuffix("/host/site-docs-on-Hetzner"), true, "\(String(describing: highlighted(app)))")
+        XCTAssertEqual(target(app), "Hetzner")
+        XCTAssertEqual(app.palette.note, "↩ starts a Session on Hetzner.")
+
+        app.store.palette.selectedID = "topic-a"
+        XCTAssertEqual(target(app), "Local", "a Topic of Local")
+        XCTAssertTrue(try press("opt+1", app))
+        app.store.palette.selectedID = try XCTUnwrap(app.palette.rows.first { $0.title.text == "site" }).id
+        XCTAssertEqual(target(app), "Hetzner", "the pick waited")
+    }
+
+    func testAFolderCanGoOnlyWhereItCanStart() async throws {
+        let root = try ownState()
+        let (app, other) = try await twoEnvironments()
+        try await giveFolders(local: ["site"], host: ["site", "logs"], to: other, app, in: root)
+        await openGoTo(app, "logs")
+        XCTAssertEqual(target(app), "Hetzner")
+        XCTAssertEqual(live(app), ["Hetzner"])
+        XCTAssertTrue(try press("opt+1", app))
+        XCTAssertEqual(target(app), "Hetzner")
+        XCTAssertEqual(app.palette.note, "Local has no folder logs.")
+        app.palette.close()
+
+        try app.session("site")
+        await openGoTo(app, "site")
+        await app.until("the folder row did not go to Hetzner: \(app.palette.rowIDs)") { app.palette.rows.map(\.kind) == [.session, .sessionPath] }
+        app.store.palette.selectedID = app.palette.rowIDs[1]
+        XCTAssertEqual(live(app), ["Hetzner"])
+        XCTAssertTrue(try press("opt+1", app))
+        XCTAssertEqual(app.palette.note, "site already runs on Local.")
+    }
+
+    func testAMachineThatIsNotConnectedKeepsItsButtonOnAFolder() async throws {
+        let root = try ownState()
+        let (app, other) = try await twoEnvironments()
+        try await giveFolders(local: ["site", "only"], host: ["site"], to: other, app, in: root)
+        other.link.send(.unreachable(TmuxError.failed(status: 255, stderr: "Permission denied (publickey).")))
+        await app.until("Hetzner is still live") { app.store.paletteMachines.last?.environment.state.isLive == false }
+        await openGoTo(app, "site")
+        XCTAssertEqual(target(app), "Local")
+        XCTAssertEqual(live(app), ["Local", "Hetzner"])
+        XCTAssertTrue(try press("opt+2", app))
+        XCTAssertEqual(target(app), "Hetzner")
+        XCTAssertEqual(app.palette.note?.contains("Hetzner"), true, "\(String(describing: app.palette.note))")
+
+        app.palette.type("only")
+        XCTAssertEqual(app.palette.note?.contains("Hetzner"), true,
+                       "the note says why the row is not on Hetzner: \(String(describing: app.palette.note))")
+        XCTAssertEqual(target(app), "Local", "Hetzner has no such folder, and the row does not go away")
+        XCTAssertTrue(try press("opt+2", app))
+        XCTAssertEqual(highlighted(app)?.hasSuffix("/local/only"), true, "\(String(describing: highlighted(app)))")
+    }
+
+    func testTheHighlightStaysOnTheFolderWhenItsMachineChangesLater() async throws {
+        let root = try ownState()
+        let (app, other) = try await twoEnvironments()
+        try await giveFolders(local: ["logs", "site"], host: ["logs"], to: other, app, in: root)
+        let gate = AsyncStream<Void>.makeStream()
+        other.link.sessionPathAnswer = { roots in
+            for await _ in gate.stream { break }
+            return SessionPathDiscovery.output(for: roots)
+        }
+        openGoTo(app)
+        app.store.palette.selectedID = try XCTUnwrap(app.palette.rows.first { $0.title.text == "site" }).id
+        XCTAssertTrue(try press("opt+2", app))
+        XCTAssertEqual(target(app), "Local", "Hetzner did not say yet that it has the folder")
+        XCTAssertEqual(app.palette.note, "Reading the folders of Hetzner… ↩ starts a Session on Local.")
+
+        try FileManager.default.createDirectory(at: root.url.appendingPathComponent("host/site"), withIntermediateDirectories: true)
+        gate.continuation.finish()
+        await app.until("the folder row did not go to Hetzner") { self.target(app) == "Hetzner" }
+        XCTAssertEqual(highlighted(app)?.hasSuffix("/host/site-on-Hetzner"), true, "\(String(describing: highlighted(app)))")
+    }
+
+    func testAPressOfTheRowTakesTheLockNoteAway() async throws {
+        let root = try ownState()
+        let (app, other) = try await twoEnvironments()
+        try await giveFolders(local: ["site"], host: ["logs"], to: other, app, in: root)
+        await openGoTo(app, "logs")
+        XCTAssertTrue(try press("opt+1", app))
+        XCTAssertEqual(app.palette.note, "Local has no folder logs.")
+        other.link.failsRequests = TopicFailure(kind: .tmuxFailed, phase: .nothingChanged, message: "The disk is full.")
+        app.palette.press(try XCTUnwrap(app.palette.rowIDs.first))
+        XCTAssertEqual(app.palette.note, "Starting the Session…")
+        await app.until("the palette does not say why") { app.palette.note == "Could not start the Session. The disk is full." }
+    }
+
+    func testAMachineThatStillReadsItsFoldersKeepsItsButtonAlsoWhenTheAppWindowIsThere() async throws {
+        let root = try ownState()
+        let (app, other) = try await twoEnvironments()
+        try await giveFolders(local: ["only"], host: ["site"], to: other, app, in: root)
+        let gate = AsyncStream<Void>.makeStream()
+        app.link.sessionPathAnswer = { roots in
+            for await _ in gate.stream { break }
+            return SessionPathDiscovery.output(for: roots)
+        }
+        openGoTo(app)
+        app.palette.type("site")
+        XCTAssertEqual(app.store.paletteMachines.first?.isReadingFolders, true)
+        XCTAssertEqual(live(app)?.contains("Local"), true, "Local can still say that it has the folder")
+        gate.continuation.finish()
+        await app.until("Local's button did not lock") { self.live(app) == ["Hetzner"] }
     }
 }

@@ -1490,9 +1490,13 @@ typed.
 While more than one Environment is shown, `topics` and `sessions` list the Topics,
 the Sessions and the folders of all of them. A Host's row has the Host's name in its
 details, and you can search for that name. `windows`, `agents` and `commands` stay
-with the Environment of the Location. A folder name shows once, and the machine
-buttons under the field (⌥1–⌥9) say on which machine ↩ starts its Session: the
-selected one when it has the folder, else the first connected machine that has it.
+with the Environment of the Location. The machine buttons under the field (⌥1–⌥9)
+mark the machine of the highlighted row. On a Topic, a Session, a Window, an Agent or
+a Command they are locked. On a folder, you can select each machine where ↩ can start
+its Session, and one that is not connected or still reads its folders. Your choice
+stays until the palette closes. A folder name shows once: on the selected machine when
+it has the folder and does not run its Session, else on the first connected machine
+that has it so ([ADR 0155](adr/0155-the-machine-buttons-follow-the-highlighted-row.md)).
 A row of another machine can only go there, or try to connect again
 ([ADR 0151](adr/0151-go-to-lists-every-shown-environment.md)).
 

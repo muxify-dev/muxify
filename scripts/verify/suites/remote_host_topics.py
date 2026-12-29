@@ -213,6 +213,8 @@ exec /bin/sh -c "$command"
             seen[:] = [r.get('accessibilityIdentifier', '') for r in rs if r.get('accessibilityIdentifier', '').startswith('palette-')]
             return self.s.has(key, rs)
         self.s.wait_rows(listed, lambda: 'Go to… does not list %s: %s' % (key, seen), seconds=30)
+        self.s.wait_rows(lambda rs: self.s.row('palette-machine-Fixture', rs).get('accessibilityValue') == 'on',
+                         'the machine buttons do not mark the machine of the folder')
         self.s.act('press', key)
         wait(lambda: 'host-only' in self.s.tmux('list-sessions', '-F', '#{session_name}').splitlines(),
              'the Host has no Session in the folder', seconds=20)

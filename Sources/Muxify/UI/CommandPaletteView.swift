@@ -46,7 +46,7 @@ struct SpotlightPalette: View {
                     Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1).padding(.horizontal, 20)
                     if palette.flow == nil {
                         sourceButtons(selected: selected)
-                        if !palette.machineButtons.isEmpty { controls { machineButtons }.padding(.bottom, 4) }
+                        if let buttons = palette.machineButtons { controls { machineButtons(buttons) }.padding(.bottom, 4) }
                     } else { flowControls(selected) }
                     if !results.rows.isEmpty {
                         list(results, selected: selected, theme: theme)
@@ -142,7 +142,7 @@ struct SpotlightPalette: View {
 
     @ViewBuilder private func flowControls(_ selected: PickRow<PaletteItem>?) -> some View {
         controls {
-            machineButtons
+            if let buttons = palette.machineButtons { machineButtons(buttons) }
             if case .move(let draft) = palette.flow {
                 ForEach(Array(MoveDraft.Scope.allCases.enumerated()), id: \.element) { index, scope in
                     Button(controlTitle(scope.rawValue, [.choosePane, .chooseWindow, .chooseSession][index])) { palette.changeMoveScope(scope) }
@@ -176,18 +176,18 @@ struct SpotlightPalette: View {
         .font(fontSize.font(12)).controlSize(fontSize.systemControlSize).padding(.horizontal, 20).padding(.vertical, 6)
     }
 
-    /// One for each shown Environment; ✓ marks where a new thing goes.
-    private var machineButtons: some View {
-        let target = palette.placingMachine?.environment.name
-        return ForEach(Array(palette.machineButtons.enumerated()), id: \.element.environment.name) { index, machine in
-            let environment = machine.environment, isTarget = environment.name == target
-            let marks = (isTarget ? "✓ " : "") + (environment.state.isWarning ? "⚠ " : "")
+    /// ✓ marks where ↩ goes. A button that cannot be picked is grey, and the row keeps its place.
+    private func machineButtons(_ buttons: MachineButtons) -> some View {
+        ForEach(Array(buttons.machines.enumerated()), id: \.element.name) { index, environment in
+            let isMarked = environment.name == buttons.marked, isLive = buttons.live.contains(environment.name)
+            let marks = (isMarked ? "✓ " : "") + (environment.state.isWarning ? "⚠ " : "")
             Button(marks + environment.name + " ⌥\(index + 1)") { palette.pickMachine(index) }
                 .buttonStyle(.bordered)
-                .tint(isTarget ? .accentColor : .secondary)
+                .tint(isMarked && isLive ? .accentColor : .secondary)
+                .disabled(!isLive)
                 .accessibilityLabel(environment.name + environment.state.spoken)
                 .accessibilityIdentifier("palette-machine-" + environment.name)
-                .accessibilityValue(isTarget ? "on" : "off")
+                .accessibilityValue(isMarked ? "on" : "off")
         }
     }
 

@@ -31,7 +31,8 @@ extension PaletteMachine {
     @MainActor init(_ store: WorkspaceStore) {
         self.init(environment: store.ownCardEnvironment, features: store.link.features, windows: store.windowsWithActivity,
                   agents: store.agents, records: store.records,
-                  sessionPaths: store.sessionPaths, sessionPathParents: store.sessionPathParents, folders: store.folders,
+                  sessionPaths: store.sessionPaths, sessionPathParents: store.sessionPathParents,
+                  isReadingFolders: store.isReadingFolders, folders: store.folders,
                   homeDirectory: store.homeDirectory, visits: store.visits, config: store.config)
     }
 
