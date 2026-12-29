@@ -42,6 +42,23 @@ extension CommandPalette {
     /// Every shown Environment, in the Environment menu's order.
     var machines: [PaletteMachine] { store?.paletteMachines ?? [] }
 
+    /// The grey name of a row of the machine `name`, as in Go to…: a Host's, while more than one machine is shown, and
+    /// that of a machine that is no longer shown.
+    func hostName(of name: String, in machines: [PaletteMachine]) -> String? {
+        guard let machine = machines.first(where: { $0.environment.name == name }) else { return name }
+        return machines.count > 1 ? machine.environment.shownName : nil
+    }
+
+    func hostFields(of name: String, in machines: [PaletteMachine]) -> [SearchField] {
+        hostName(of: name, in: machines).map { [.detail($0)] } ?? []
+    }
+
+    /// What a row's id ends with: an id is unique only on its machine, so a row of another one than the App Window's
+    /// names it.
+    func idSuffix(of name: String) -> String {
+        name == store?.environmentName ? "" : "-on-" + name
+    }
+
     /// Whether the palette lists folders where ↩ starts a Session.
     private var listsFolders: Bool { current != nil && selection.contains(.sessions) }
 

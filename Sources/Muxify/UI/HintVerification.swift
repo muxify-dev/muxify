@@ -55,7 +55,7 @@ struct HintVerification: ViewModifier {
         switch action {
         case .markRead: store.canChangeRead(.read, in: store.currentReadTarget)
         case .markUnread: store.canChangeRead(.unread, in: store.currentReadTarget)
-        case .markAllRead: store.canChangeRead(.read, in: .environment)
+        case .markAllRead: store.canMarkAllRead
         default: true
         }
     }

@@ -67,6 +67,11 @@ final class TopicWireTests: XCTestCase {
         XCTAssertEqual(try json(EnvironmentCommand.forgetSettled(olderThan: 14, asOf: nil)), #"{"forget_settled":{"older_than":14}}"#)
         XCTAssertEqual(try json(EnvironmentCommand.forgetSettled(olderThan: 14, asOf: Date(timeIntervalSinceReferenceDate: 815_000_000))),
             #"{"forget_settled":{"as_of":815000000,"older_than":14}}"#)
+        let listed = EnvironmentCommand.forgetSettled(olderThan: 14, asOf: nil, topics: [SettledTopic(id: "a", settledAt: "2026-01-02T03:04:05Z")])
+        XCTAssertEqual(try json(listed), #"{"forget_settled":{"older_than":14,"topics":[{"id":"a","settled_at":"2026-01-02T03:04:05Z"}]}}"#)
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentCommand.self, from: Data(try json(listed).utf8)), listed)
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentCommand.self, from: Data(#"{"forget_settled":{"older_than":14,"later_key":[1]}}"#.utf8)),
+                       .forgetSettled(olderThan: 14, asOf: nil), "a peer ignores a key that it does not know")
         XCTAssertEqual(try json(EnvironmentCommand.note("Bisect")), #"{"note":{"text":"Bisect"}}"#)
         XCTAssertEqual(try json(EnvironmentCommand.note(nil)), #"{"note":{}}"#)
         XCTAssertEqual(try json(EnvironmentResponse.readChanged(TopicReadChange(topicIDs: ["a"], paneIDs: [PaneID(rawValue: "%3")!]))),

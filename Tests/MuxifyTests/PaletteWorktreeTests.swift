@@ -18,24 +18,25 @@ final class PaletteWorktreeTests: XCTestCase {
     func testARowOfTheListOpensTheConfirmStepOfItsWorktree() {
         let store = store()
         let draft = RemoveWorktreeDraft()
-        draft.rows = .ready([summary()])
+        draft.rows = [OnMachine(machine: store.environmentName, value: .ready([summary()]))]
         store.palette.begin(.removeWorktree(draft))
         let rows = store.palette.flowResults(.removeWorktree(draft)).rows
         XCTAssertEqual(rows.map(\.kind), [.muxifyWorktree])
-        XCTAssertEqual(rows.first?.pick.payload?.ref, .choice(.muxifyWorktree("w1")))
-        store.palette.accept(.muxifyWorktree("w1"))
+        let chosen = PaletteChoice.muxifyWorktree(OnMachine(machine: store.environmentName, value: "w1"))
+        XCTAssertEqual(rows.first?.pick.payload?.ref, .choice(chosen))
+        store.palette.accept(chosen)
         guard case .confirm(let confirmation)? = store.palette.flow, case .removeWorktree(let worktree) = confirmation.target else {
             return XCTFail("\(String(describing: store.palette.flow))")
         }
-        XCTAssertEqual(worktree.id, "w1")
+        XCTAssertEqual(worktree.value.id, "w1")
     }
 
     func testRemovingAWorktreeThatASessionUsesNeedsCommandReturnAndForceIsARowThatToggles() {
-        XCTAssertFalse(PaletteConfirmation(.removeWorktree(summary())).requiresCommandReturn, "↩ removes an unused Worktree")
-        XCTAssertTrue(PaletteConfirmation(.removeWorktree(summary(sessions: ["game/fix"]))).requiresCommandReturn,
+        XCTAssertFalse(PaletteConfirmation(.removeWorktree(OnMachine(machine: "Local", value: summary()))).requiresCommandReturn, "↩ removes an unused Worktree")
+        XCTAssertTrue(PaletteConfirmation(.removeWorktree(OnMachine(machine: "Local", value: summary(sessions: ["game/fix"])))).requiresCommandReturn,
                       "⌘↩ stops the Sessions that use it")
         let store = store()
-        let confirmation = PaletteConfirmation(.removeWorktree(summary(sessions: ["game/fix"], state: .dirty)))
+        let confirmation = PaletteConfirmation(.removeWorktree(OnMachine(machine: "Local", value: summary(sessions: ["game/fix"], state: .dirty))))
         store.palette.begin(.confirm(confirmation))
         let rows = store.palette.flowResults(.confirm(confirmation)).rows
         XCTAssertEqual(rows.map(\.id), ["remove-folder", "session-game/fix", "force"])

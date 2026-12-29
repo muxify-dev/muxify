@@ -34,8 +34,9 @@ final class PaletteConfirmation {
     enum Target {
         case settle(TopicRecord)
         case forget(TopicRecord)
-        /// The Settled Topics that were Settled more than `days` days before `asOf`, as the step listed them.
-        case forgetSettled(days: Int, asOf: Date, topics: [TopicRecord])
+        /// The Settled Topics that were Settled more than `days` days before `asOf`, as the step listed them, and the
+        /// machines whose Topics it could not list.
+        case forgetSettled(days: Int, asOf: Date, topics: [OnMachine<TopicRecord>], leftOut: [CommandReach.LeftOut])
         case killWindow(TmuxWindow)
         /// This Pane of the Window.
         case killPane(TmuxWindow, TmuxPane)
@@ -44,7 +45,7 @@ final class PaletteConfirmation {
         /// The Session of this Window leaves its Topic and stops.
         case removeAndKill(TmuxWindow)
         /// Remove Worktree: ⌘↩ also stops the Sessions that use it.
-        case removeWorktree(MuxifyWorktreeSummary)
+        case removeWorktree(OnMachine<MuxifyWorktreeSummary>)
     }
     enum Choices {
         case loading
@@ -67,7 +68,7 @@ final class PaletteConfirmation {
         switch target {
         case .forget, .forgetSettled, .killWindow, .killPane, .killSession, .removeAndKill: return true
         // ↩ removes a Worktree that no Session uses; one that a Session uses goes only with its Sessions, on ⌘↩.
-        case .removeWorktree(let worktree): return !worktree.sessions.isEmpty
+        case .removeWorktree(let worktree): return !worktree.value.sessions.isEmpty
         case .settle:
             guard case .ready(let sessions, _) = choices else { return true }
             return sessions.contains { $0.disposition == .kill }
@@ -162,14 +163,19 @@ enum PaletteFlow {
         }
     }
 
-    /// Whether the step acts in the App Window's own Environment. Choose Unbenched lists the cards of every shown one,
-    /// and its rows name theirs. Browser History is this Mac's.
-    var actsInOwnEnvironment: Bool {
+    /// Whether the step acts in the App Window's own Environment. Choose Unbenched, Forget Settled Older Than… and the
+    /// list of Remove Worktree cover every shown one, and their rows name theirs; Remove Worktree's confirm step names
+    /// the Worktree's. Browser History is this Mac's.
+    @MainActor var actsInOwnEnvironment: Bool {
         switch self {
         case .check(let draft): draft.action != .chooseUnbenched
-        case .order, .clearHistory: false
-        case .move, .addSession, .newWindowIn, .worktreeStart, .newWorktree, .removeWorktree, .startSession, .newFolder, .text,
-             .confirm, .replaceFromBench: true
+        case .order, .clearHistory, .removeWorktree, .text(.forgetSettledDays): false
+        case .confirm(let draft):
+            switch draft.target {
+            case .forgetSettled, .removeWorktree: false
+            case .settle, .forget, .killWindow, .killPane, .killSession, .removeAndKill: true
+            }
+        case .move, .addSession, .newWindowIn, .worktreeStart, .newWorktree, .startSession, .newFolder, .text, .replaceFromBench: true
         }
     }
 
@@ -214,8 +220,8 @@ enum PaletteChoice: Equatable {
     case session(String)
     case worktree(String)
     case worktreeStart(WorktreeStart)
-    /// A Muxify Worktree by its record's id, in Remove Worktree.
-    case muxifyWorktree(String)
+    /// A Muxify Worktree by its record's id on its machine, in Remove Worktree.
+    case muxifyWorktree(OnMachine<String>)
     /// Remove Worktree's Force row.
     case force
     /// A card of the Board, in a step that chooses one.
@@ -233,7 +239,10 @@ extension CommandPalette {
     var breadcrumb: String? {
         guard let flow else { return nil }
         let own = flow.actsInOwnEnvironment ? store?.board.cardEnvironment : nil
-        let host = (own == nil ? nil : placingMachine?.environment ?? own)?.shownName
+        var host = (own == nil ? nil : placingMachine?.environment ?? own)?.shownName
+        if case .confirm(let draft) = flow, case .removeWorktree(let worktree) = draft.target {
+            host = hostName(of: worktree.machine, in: machines)
+        }
         return [host, path(of: flow)].compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -271,12 +280,12 @@ extension CommandPalette {
             switch draft.target {
             case .settle(let topic): return "\(topicTitle(topic)) › Settle"
             case .forget(let topic): return "\(topicTitle(topic)) › Forget"
-            case .forgetSettled(let days, _, _): return "Forget Settled Older Than \(days) Days"
+            case .forgetSettled(let days, _, _, _): return "Forget Settled Older Than \(days) Days"
             case .killWindow(let window): return "\(window.displayTitle) › Kill Window"
             case .killPane(let window, _): return "\(window.displayTitle) › Close Pane"
             case .killSession(let window): return "\(window.sessionName) › Kill Session"
             case .removeAndKill(let window): return "\(window.sessionName) › Remove from Topic and Kill"
-            case .removeWorktree(let worktree): return "\(worktree.name) › Remove Worktree"
+            case .removeWorktree(let worktree): return "\(worktree.value.name) › Remove Worktree"
             }
         }
     }
@@ -309,12 +318,7 @@ extension CommandPalette {
         case .newFolder:
             if store.isMakingFolder { return "Making the folder…" }
             return store.newFolderFailure ?? "↩ makes the folder here, then starts its Session."
-        case .removeWorktree(let draft):
-            switch draft.rows {
-            case .loading: return "Reading the Muxify Worktrees…"
-            case .failed(let message): return message
-            case .ready(let worktrees): return worktrees.isEmpty ? "Muxify made no Worktree here yet." : nil
-            }
+        case .removeWorktree(let draft): return removeWorktreeNote(draft)
         case .check(let draft): return checkNote(draft)
         case .order(let draft): return orderNote(draft)
         case .replaceFromBench(let card): return "\(cardTitle(card)) goes to the end of the Bench."
@@ -326,9 +330,10 @@ extension CommandPalette {
             switch draft.target {
             case .settle(let topic): return nextTopicNote([topic.id])
             case .forget: return "This removes the Topic for good. It cannot be Reopened."
-            case .forgetSettled(_, _, let topics):
-                return "This removes \(topics.count == 1 ? "the Topic" : "these \(topics.count) Topics") for good. "
+            case .forgetSettled(_, _, let topics, let leftOut):
+                let note = "This removes \(topics.count == 1 ? "the Topic" : "these \(topics.count) Topics") for good. "
                     + "\(topics.count == 1 ? "It" : "They") can never be Reopened. Their Worktrees stay."
+                return ([note] + leftOut.map { $0.sentence + " Its Topics stay." }).joined(separator: " ")
             case .killWindow: return "This stops every process in the Window."
             case .killPane:
                 return (draft.refusal.map { $0 + " " } ?? "") + "This stops every process in the Pane."
@@ -339,7 +344,7 @@ extension CommandPalette {
                 let others = store.windows.contains { $0.topicID == window.topicID && $0.sessionID != window.sessionID }
                 return "This stops every process in the Session. \(topic) stays open" + (others ? "." : ", Empty.")
             case .removeWorktree(let worktree):
-                return worktree.sessions.isEmpty ? "↩ removes the Worktree." : "⌘↩ stops every process in its Sessions and removes it."
+                return worktree.value.sessions.isEmpty ? "↩ removes the Worktree." : "⌘↩ stops every process in its Sessions and removes it."
             }
         default: return nil
         }
@@ -350,12 +355,13 @@ extension CommandPalette {
         return false
     }
 
-    /// The typed number of days of Forget Settled Older Than…, and the Settled Topics that it forgets as of `now`. Nil
-    /// while the field holds no whole number of 1 or more.
-    var forgetSettledChoice: (days: Int, now: Date, topics: [TopicRecord])? {
+    /// The typed number of days of Forget Settled Older Than…, and the Settled Topics of every reached machine that it
+    /// forgets as of `now`. Nil while the field holds no whole number of 1 or more.
+    var forgetSettledChoice: (days: Int, now: Date, topics: [OnMachine<TopicRecord>], leftOut: [CommandReach.LeftOut])? {
         guard let store, let days = Int(query.trimmingCharacters(in: .whitespaces)), days >= 1 else { return nil }
         let now = scheduler.now
-        return (days, now, SettledAge.settled(olderThan: days, in: store.records, now: now, calendar: .autoupdatingCurrent))
+        let settled = store.settledTopics(olderThan: days, now: now)
+        return (days, now, settled.topics, settled.leftOut)
     }
 
     var canAccept: Bool {
@@ -469,16 +475,27 @@ extension CommandPalette {
                          trailing: choice.topics.count == 1 ? "1 Topic" : "\(choice.topics.count) Topics", choice: .accept)
     }
 
+    /// One row for each Topic that the confirm step of Forget Settled Older Than… forgets.
+    private func forgetSettledRows(_ topics: [OnMachine<TopicRecord>], now: Date) -> [PickCandidate<PaletteItem>] {
+        let machines = machines
+        return topics.map { topic in
+            let record = topic.value
+            // Each machine's titles are told apart among its own records.
+            let records = topic.machine == store?.environmentName ? nil : machines.first { $0.environment.name == topic.machine }?.records
+            return PickCandidate(id: "forget-settled-" + record.id + idSuffix(of: topic.machine), kind: .settled,
+                                 title: records.map { TopicLabels($0).label(of: record) } ?? topicTitle(record),
+                                 fields: hostFields(of: topic.machine, in: machines),
+                                 trailing: record.settledDate.map { SettledAge.label(settled: $0, now: now, calendar: .autoupdatingCurrent) } ?? "",
+                                 pick: .available(PaletteItem(ref: .choice(.accept))))
+        }
+    }
+
     private func confirmationRows(_ draft: PaletteConfirmation) -> PickList<PaletteItem> {
         guard case .ready(let sessions, let worktrees) = draft.choices else { return .empty }
-        if case .removeWorktree(let worktree) = draft.target { return FuzzyRanker.fixed(removeWorktreeConfirmationRows(worktree, draft: draft)) }
-        if case .forgetSettled(_, let now, let topics) = draft.target {
-            return FuzzyRanker.fixed(topics.map { topic in
-                PickCandidate(id: "forget-settled-" + topic.id, kind: .settled, title: topicTitle(topic),
-                              trailing: topic.settledDate.map { SettledAge.label(settled: $0, now: now, calendar: .autoupdatingCurrent) } ?? "",
-                              pick: .available(PaletteItem(ref: .choice(.accept))))
-            })
+        if case .removeWorktree(let worktree) = draft.target {
+            return FuzzyRanker.fixed(removeWorktreeConfirmationRows(worktree.value, draft: draft))
         }
+        if case .forgetSettled(_, let now, let topics, _) = draft.target { return FuzzyRanker.fixed(forgetSettledRows(topics, now: now)) }
         var rows = sessions.flatMap { session in
             let windows = store?.windows.filter { $0.sessionID == session.id } ?? []
             let working = store?.agents.filter { $0.sessionID == session.id && $0.status == .working } ?? []
@@ -735,9 +752,10 @@ extension CommandPalette {
         case (.newWorktree, .sessionPath(let choice)):
             guard let machine = placingMachine else { return }
             begin(.text(.worktreeName(choice, on: machine.environment.name)), keepingHistory: true)
-        case (.removeWorktree(let list), .muxifyWorktree(let id)):
-            guard case .ready(let worktrees) = list.rows, let worktree = worktrees.first(where: { $0.id == id }) else { return }
-            begin(.confirm(PaletteConfirmation(.removeWorktree(worktree))), keepingHistory: true)
+        case (.removeWorktree(let draft), .muxifyWorktree(let id)):
+            guard let list = draft.rows.first(where: { $0.machine == id.machine }), case .ready(let worktrees) = list.value,
+                  let worktree = worktrees.first(where: { $0.id == id.value }) else { return }
+            begin(.confirm(PaletteConfirmation(.removeWorktree(OnMachine(machine: id.machine, value: worktree)))), keepingHistory: true)
         case (.confirm(let draft), .force):
             draft.force.toggle()
         case (.addSession(let topic), .session(let id)):
@@ -772,7 +790,8 @@ extension CommandPalette {
                 begin(.worktreeStart(WorktreeStartDraft(newWorktree: name, choice: choice, on: machine)), keepingHistory: true)
             case .forgetSettledDays:
                 guard let choice = forgetSettledChoice, !choice.topics.isEmpty else { return }
-                begin(.confirm(PaletteConfirmation(.forgetSettled(days: choice.days, asOf: choice.now, topics: choice.topics))), keepingHistory: true)
+                let target = PaletteConfirmation.Target.forgetSettled(days: choice.days, asOf: choice.now, topics: choice.topics, leftOut: choice.leftOut)
+                begin(.confirm(PaletteConfirmation(target)), keepingHistory: true)
             }
         case (.confirm(let draft), .session(let id)):
             guard case .ready(var sessions, let worktrees) = draft.choices,
@@ -795,14 +814,14 @@ extension CommandPalette {
             case .forget(let topic):
                 let removed = worktrees.filter { draft.removedWorktrees.contains($0.id) && $0.canRemove(sessions: sessions) }.map(\.id)
                 store.forgetTopic(topic.id, choices: sessions, worktrees: removed)
-            case .forgetSettled(let days, let asOf, _): store.forgetSettled(olderThan: days, asOf: asOf)
+            case .forgetSettled(let days, let asOf, let topics, _): store.forgetSettled(topics, days: days, asOf: asOf)
             case .killWindow(let window): store.kill(window, session: false, reviewed: draft.reviewedPaneIDs ?? [])
             case .killPane(_, let pane): store.kill(pane, reviewed: draft.reviewedPaneIDs ?? [], ifIdle: false)
             case .killSession(let window): store.kill(window, session: true, reviewed: draft.reviewedPaneIDs ?? [])
             case .removeAndKill(let window):
                 store.removeAndKill(window, worktrees: worktrees.filter { draft.removedWorktrees.contains($0.id) && draft.canRemove($0) }.map(\.id))
             case .removeWorktree(let worktree):
-                store.removeWorktree(worktree, kill: !worktree.sessions.isEmpty, force: draft.force)
+                store.removeWorktree(worktree, kill: !worktree.value.sessions.isEmpty, force: draft.force)
             }
         default: break
         }

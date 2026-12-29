@@ -1110,12 +1110,9 @@ final class WorkspaceStore {
     /// Forget Settled Older Than…, with the days of `topics.forget_settled_older_than` in its field.
     func presentForgetSettled(keepingHistory: Bool = false) {
         link.reloadTopics()
-        guard !changingTopic, link.features.contains(.topics) else { return }
+        shownEnvironments.forEach { $0.link.reloadTopics() }
+        guard canForgetSettled else { return }
         palette.begin(.text(.forgetSettledDays), text: String(topicConfig.forgetSettledOlderThan), keepingHistory: keepingHistory)
-    }
-
-    func forgetSettled(olderThan days: Int, asOf: Date) {
-        perform(EnvironmentRequest(.forgetSettled(olderThan: days, asOf: asOf)), presenting: .forgetSettled)
     }
 
     func forgetTopic(_ id: String, choices: [TopicSettleSession], worktrees: [String]) {
@@ -1238,12 +1235,19 @@ final class WorkspaceStore {
         case move(source: String, tab: BrowserTab?)
         /// The Location goes to this card, as Go to Topic does.
         case goTo(TopicGroupID)
-        /// Forget Settled Older Than… answers with the Topics it forgot, and the palette closes.
-        case forgetSettled
+        /// A request of a Command that acts on every shown machine: `run` takes the answer or a failure on every exit of
+        /// `perform`, also when it refuses or the App Window went to another machine, and shows the failures itself.
+        case partOfAll((EnvironmentResponse) -> Void)
         /// Close Pane for an idle shell only: when the Host finds a program there, or other Panes, the palette asks.
         case closeIdlePane(TmuxPane)
         /// Reopen at launch: the Location stays. Once the last one finishes, the App Window attaches as at any launch.
         case reopenedAtLaunch(BoardCardID)
+
+        /// Gives `run` the answer; nothing for every other request.
+        var answer: (EnvironmentResponse) -> Void {
+            if case .partOfAll(let answer) = self { return answer }
+            return { _ in }
+        }
 
         /// A failure that ends the request with no message: Reopen at launch has only the Config's consent, so a Topic
         /// that needs a Worktree again stays Dormant until the user opens its Reopen page.
@@ -1261,9 +1265,12 @@ final class WorkspaceStore {
     @discardableResult
     func perform(_ request: EnvironmentRequest, presenting presentation: TopicPresentation = .edit,
                  before: [ViewCommand] = []) -> Bool {
-        guard !changingTopic else { return false }
+        guard !changingTopic else {
+            presentation.answer(.failed(TopicFailure(kind: .storeBusy, phase: .nothingChanged, message: "Muxify runs another change.")))
+            return false
+        }
         if request.command.isWorktreeCommand, let refusal = worktreesRefusalFailure {
-            showFailedTopicRequest(refusal)
+            if case .partOfAll(let answer) = presentation { answer(.failed(refusal)) } else { showFailedTopicRequest(refusal) }
             return false
         }
         let browserCommands = pendingBrowserCommands
@@ -1274,7 +1281,11 @@ final class WorkspaceStore {
         // Reopen at launch leaves the Location where it is, so no client switches to the Topic.
         if case .reopenedAtLaunch = presentation { client = nil }
         let service = environmentService()
-        guard service != nil || link.runsRequests else { changingTopic = false; return false }
+        guard service != nil || link.runsRequests else {
+            changingTopic = false
+            presentation.answer(.failed(Self.notConnected))
+            return false
+        }
         let environment = generation
         let invocation = palette.invocation
         let link = self.link
@@ -1284,16 +1295,18 @@ final class WorkspaceStore {
             await self?.tabSync.settle()
             for command in browserCommands + before { _ = try? await link.view(command) }
             let response = await link.run(request, client: client, local: service) ?? .failed(Self.notConnected)
-            guard let self else { return }
+            guard let self else { return presentation.answer(response) }
             await self.link.topicsReloaded()
             guard self.generation == environment else {
                 if case .reopenedAtLaunch(let id) = presentation { self.launchReopens.remove(id) }
                 self.stepInFlight = nil
                 self.changingTopic = false
                 self.refresh(attachIfNeeded: true)
+                presentation.answer(response)
                 return
             }
             self.present(response, as: presentation, invocation: invocation)
+            presentation.answer(response)
         }
         return true
     }
@@ -1330,9 +1343,7 @@ final class WorkspaceStore {
         stepInFlight = nil
         let ownsPalette = palette.invocation == invocation
         switch response {
-        case .topics:
-            if case .forgetSettled = presentation, ownsPalette { palette.close() }
-        case .topic, .snapshot, .worktrees, .editedTabs:
+        case .topics, .topic, .snapshot, .worktrees, .editedTabs:
             break
         case .readChanged(let change):
             // A Read change is not shown until a snapshot after it, so the next change waits for that snapshot.
@@ -1342,6 +1353,7 @@ final class WorkspaceStore {
             for (pane, status) in change.agentStatuses { agentStatuses[pane.rawValue] = status }
         case .failed(let failure):
             if presentation.endsQuietly(failure) { break }
+            if case .partOfAll = presentation { break }
             if let stepped { topicRequests.removeAll { $0.isMove(of: stepped) } }
             if case .newSession(let directory) = presentation { pendingOpenings[directory] = nil }
             if case .placed(let placed) = presentation, ownsPalette {
@@ -1378,7 +1390,7 @@ final class WorkspaceStore {
                 for worktree in change.madeWorktrees ?? [] {
                     Diagnostics.write("reopen at launch: made the Worktree \(worktree.path) again on \(worktree.branch)")
                 }
-            case .forgetSettled:
+            case .partOfAll:
                 break
             case .edit, .closeIdlePane, .placed, .newSession:
                 if ownsPalette { palette.close() }
@@ -1424,9 +1436,12 @@ final class WorkspaceStore {
 
     func showFailedTopicRequest(_ failure: TopicFailure) {
         chosenOrder = nil
-        // A change whose channel ended says itself what may have happened.
-        if failure.kind == .disconnected { return showAlert("Could not change the Topic", failure.message) }
-        showTopicAlert(failure.phase.summary, detail: failure.message)
+        showAlert("Could not change the Topic", words(of: failure))
+    }
+
+    /// What an alert says of a failed request. A change whose channel ended says itself what may have happened.
+    func words(of failure: TopicFailure) -> String {
+        failure.kind == .disconnected ? failure.message : failure.phase.summary + " " + failure.message
     }
 
     private func showTopicFailure(_ error: Error) {
@@ -1779,7 +1794,7 @@ final class WorkspaceStore {
         var requested: Set<String>
     }
 
-    @ObservationIgnored private var chosenOrder: ChosenOrder?
+    @ObservationIgnored var chosenOrder: ChosenOrder?
 
     /// Choose Unbenched goes through the Topic service, as `muxify topic choose-unbenched` does. While more than one
     /// Environment is shown, each gets one request with its own chosen cards in the chosen order; an Environment with
@@ -3268,7 +3283,7 @@ final class WorkspaceStore {
         isLinked && isConnected && pendingReads == 0 && !readSnapshotPending
     }
 
-    private func readDecision(_ change: ReadChange, in target: ReadPlan.Place) -> ReadPlan.Decision {
+    func readDecision(_ change: ReadChange, in target: ReadPlan.Place) -> ReadPlan.Decision {
         let busy = isTransitioning || !pendingReadNavigations.isEmpty || router.intent != nil
             || (isConnected && (pendingReads > 0 || readSnapshotPending))
         return ReadPlan.decide(change, in: target, records: link.features.contains(.topics) ? records : [], agents: agents, windows: windows,
@@ -3301,14 +3316,19 @@ final class WorkspaceStore {
 
     private func applyRead(_ change: ReadChange, in target: ReadPlan.Place) {
         guard let request = target.request(change) else { return }
-        let visits = canWriteAgentRead ? unreadChanges(panes) : []
-        if !canWriteAgentRead {
-            readVisits = AgentReadVisits()
-            _ = readVisits.consume(showing: shownReadScope, panes: panesInTerminalView, observing: observesTerminal)
-        }
+        let visits = takeUnwrittenVisits()
         // Earlier visits must not clear a later explicit mark, so they go to tmux before the request. They go also
         // when the request cannot start, because `unreadChanges` already counts them as written.
         if !perform(request, before: visits.isEmpty ? [] : [.setAgentUnread(visits)]), !visits.isEmpty { writeUnread(visits) }
+    }
+
+    /// The Agent Unread marks of the visits that are not in tmux yet, for a Read change to send first. When Agent
+    /// Unread cannot be written now, the visits start over instead.
+    func takeUnwrittenVisits() -> [PaneUnread] {
+        if canWriteAgentRead { return unreadChanges(panes) }
+        readVisits = AgentReadVisits()
+        _ = readVisits.consume(showing: shownReadScope, panes: panesInTerminalView, observing: observesTerminal)
+        return []
     }
 
     func readActiveTopicOnEntry() {
@@ -3333,7 +3353,7 @@ final class WorkspaceStore {
         }
     }
 
-    private func writeUnread(_ changes: [PaneUnread]) {
+    func writeUnread(_ changes: [PaneUnread]) {
         readGeneration += 1
         pendingReads += 1
         readSnapshotPending = true
@@ -4938,7 +4958,7 @@ final class WorkspaceStore {
         case .togglePinTopic: togglePinOfCurrentCard()
         case .markRead: markCurrentRead()
         case .markUnread: changeRead(.unread, in: currentReadTarget)
-        case .markAllRead: changeRead(.read, in: .environment)
+        case .markAllRead: markAllRead()
         case .toggleSidebar: toggleSidebar()
         case .toggleSidebarMode: toggleSidebarMode()
         case .toggleSidebarRail: toggleSidebarRail()

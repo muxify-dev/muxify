@@ -281,14 +281,14 @@ extension CommandPalette {
             switch command {
             case .markRead: return store.canChangeRead(.read, in: store.currentReadTarget)
             case .markUnread: return store.canChangeRead(.unread, in: store.currentReadTarget)
-            case .markAllRead: return store.canChangeRead(.read, in: .environment)
+            case .markAllRead: return store.canMarkAllRead
             case .newTopic: return store.canPlace(.topics) && !store.changingTopic
             case .movePane, .moveWindow, .moveSession: return canChangeTopics && store.selectedWindow != nil
             case .movePaneWithTab: return canChangeTopics && store.selectedWindow != nil && store.currentBrowser?.activeTab != nil
             case .addSession, .settleTopic: return canChangeTopics && hasOpenTopic
             case .newWindowIn: return canChangeTopics && hasOpenTopic && store.link.features.contains(.topicWindows)
             case .forgetTopic, .renameTopic, .setTopicNote: return canChangeTopics && hasOpenTopic && store.board.mode == .board
-            case .forgetSettledOlderThan: return canChangeTopics && store.records.contains { $0.settledAt != nil }
+            case .forgetSettledOlderThan: return store.board.topicsEnabled && store.canForgetSettled
             case .clearTopicNote:
                 return canChangeTopics && hasOpenTopic && store.board.mode == .board
                     && store.records.contains { $0.id == store.activeTopicID && $0.note != nil }
@@ -388,7 +388,7 @@ extension CommandPalette {
         switch command {
         case .markRead: store.markCurrentRead()
         case .markUnread: store.changeRead(.unread, in: store.currentReadTarget)
-        case .markAllRead: store.changeRead(.read, in: .environment)
+        case .markAllRead: store.markAllRead()
         case .newTopic: store.presentNewTopic(keepingHistory: true)
         case .movePane: store.presentMovePane(nil, keepingHistory: true)
         case .movePaneWithTab: store.presentMovePane(nil, includesTab: true, keepingHistory: true)

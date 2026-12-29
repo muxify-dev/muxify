@@ -66,8 +66,8 @@ struct MenuCommand {
                  enabled: store?.canChangeRead(.unread, in: store?.currentReadTarget) == true) {
                 store?.changeRead(.unread, in: store?.currentReadTarget)
             },
-            item("Mark All as Read", keybinds.firstTrigger(for: .markAllRead), enabled: store?.canChangeRead(.read, in: .environment) == true) {
-                store?.changeRead(.read, in: .environment)
+            item("Mark All as Read", keybinds.firstTrigger(for: .markAllRead), enabled: store?.canMarkAllRead == true) {
+                store?.markAllRead()
             },
             .separator,
             item("New Tab", KeyTrigger(modifiers: .command, key: .character("t")), enabled: store != nil) {

@@ -1,7 +1,7 @@
 import MuxifyCore
 
-// New Worktree and Remove Worktree: Muxify Worktrees with no Topic, on the Environment the App Window shows (ADR 0062).
-// New Worktree can go to another shown one (ADR 0150).
+// New Worktree and Remove Worktree: Muxify Worktrees with no Topic (ADR 0062). New Worktree can go to another shown
+// Environment (ADR 0150), and Remove Worktree lists every shown one (ADR 0153).
 extension WorkspaceStore {
     func presentNewWorktree(keepingHistory: Bool = false) {
         guard !changingTopic else { return }
@@ -30,10 +30,18 @@ extension WorkspaceStore {
         place(.createWorktree(name: name, from: worktree.folder.path, start: start, open: true), as: .worktree, on: machine)
     }
 
-    /// Every Muxify Worktree of the Environment, read where its records are.
-    func listWorktrees() async -> Result<[MuxifyWorktreeSummary], TopicFailure> {
-        if let refusal = worktreesRefusalFailure { return .failure(refusal) }
-        let response = await link.run(EnvironmentRequest(.listWorktrees(all: true, from: nil)), client: nil, local: environmentService())
+    /// Every Muxify Worktree of `machine`, nil for the Active Environment, read where its records are.
+    func listWorktrees(on machine: String? = nil) async -> Result<[MuxifyWorktreeSummary], TopicFailure> {
+        let request = EnvironmentRequest(.listWorktrees(all: true, from: nil))
+        let response: EnvironmentResponse?
+        if let shown = shownEnvironments.first(where: { $0.name == machine }) {
+            response = await shown.link.run(request, client: nil, local: service(of: shown))
+        } else if machine == nil || machine == environmentName {
+            if let refusal = worktreesRefusalFailure { return .failure(refusal) }
+            response = await link.run(request, client: nil, local: environmentService())
+        } else {
+            response = nil
+        }
         switch response {
         case .worktrees(let worktrees)?: return .success(worktrees)
         case .failed(let failure)?: return .failure(failure)
@@ -55,10 +63,5 @@ extension WorkspaceStore {
     /// `worktreesRefusal` as the failure of a request that changed nothing.
     var worktreesRefusalFailure: TopicFailure? {
         worktreesRefusal.map { TopicFailure(kind: .unsupported, phase: .nothingChanged, message: $0) }
-    }
-
-    /// `kill` stops the Sessions that use it, as ⌘↩ asks; `force` removes it with changes or after a failed hook.
-    func removeWorktree(_ worktree: MuxifyWorktreeSummary, kill: Bool, force: Bool) {
-        perform(EnvironmentRequest(.removeWorktree(worktree.id, kill: kill, force: force)))
     }
 }

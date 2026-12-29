@@ -38,12 +38,16 @@ extension EnvironmentService {
 
     /// The Topics are chosen in the same transaction that removes them, so a Topic that a Reopen wrote back before it
     /// stays. The answer lists the forgotten Topics, oldest first.
-    func forgetSettled(olderThan days: Int, asOf: Date?, client: String?) -> EnvironmentResponse {
+    func forgetSettled(olderThan days: Int, asOf: Date?, topics: [SettledTopic]?, client: String?) -> EnvironmentResponse {
         var phase = TopicFailure.Phase.nothingChanged
         do {
             let records = try store.read().records
             let forgotten = try store.write { transaction in
-                let chosen = SettledAge.settled(olderThan: days, in: transaction.records, now: asOf ?? Date(), calendar: .autoupdatingCurrent)
+                let chosen = if let topics {
+                    SettledAge.settled(topics, in: transaction.records)
+                } else {
+                    SettledAge.settled(olderThan: days, in: transaction.records, now: asOf ?? Date(), calendar: .autoupdatingCurrent)
+                }
                 try transaction.forget(chosen.map(\.id))
                 return chosen
             }
