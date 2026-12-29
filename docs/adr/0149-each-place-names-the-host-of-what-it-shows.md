@@ -2,6 +2,8 @@
 
 Decided on 2026-12-28, at Gleb's request.
 
+> **Changed by [ADR-0156](0156-a-block-after-the-title-names-the-host.md):** on a card, the Host's name is in a block after the title. It is not plain text in the details line.
+
 > Changes the status button's label of [ADR-0141](0141-one-board-shows-the-cards-of-every-shown-environment.md). The other parts of ADR-0141 stay. [ADR-0153](0153-a-command-with-no-single-target-acts-on-every-shown-environment.md) changes the path of the steps that cover every shown Environment.
 
 With several Environments shown, one App Window goes from machine to machine ([ADR-0142](0142-the-terminal-follows-the-locations-environment.md)). A card named its Host, but the header said only "3 Environments". The Sidebar rail, the Topic strip and the steps of the Command Palette named no machine. So the user could not see where a new Session or a Rename would go.

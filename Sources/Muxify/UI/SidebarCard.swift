@@ -260,8 +260,8 @@ struct CardHeader<Details: View>: View {
     /// A word in the top-right corner, on the title's first line, such as how long ago a Topic was Settled. The
     /// bottom-right action then goes on a line under the title.
     var cornerLabel: CardCornerLabel? = nil
-    /// The card's Environment while more than one is shown (ADR 0141): a Host's name starts the details line in grey,
-    /// after ⚠ while its Host state warns, and VoiceOver reads it and its state after the title, Local too.
+    /// The card's Environment while more than one is shown (ADR 0141): a Host's name is in a block after the title,
+    /// with ⚠ while its Host state warns, and VoiceOver reads it and its state after the title, Local too.
     var environment: CardEnvironment? = nil
     @ViewBuilder var details: () -> Details
     @Environment(\.sidebarTypography) private var typography
@@ -278,21 +278,26 @@ struct CardHeader<Details: View>: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .titleLine, spacing: 5) {
                 if isBoardSession { BoardSessionGlyph() }
-                ZStack(alignment: .topLeading) {
-                    if !titleMarks.isEmpty {
-                        Text(Highlighted(text: title, marks: titleMarks).attributed)
-                            .font(typography.font(for: .session))
-                            .lineLimit(wrapsTitle ? nil : 1)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text(title)
-                            .font(typography.font(for: .session))
-                            .lineLimit(wrapsTitle ? nil : 1)
-                            .fixedSize(horizontal: false, vertical: true)
+                BlockAfterTitle(size: fontSize) {
+                    ZStack(alignment: .topLeading) {
+                        if !titleMarks.isEmpty {
+                            Text(Highlighted(text: title, marks: titleMarks).attributed)
+                                .font(typography.font(for: .session))
+                                .lineLimit(wrapsTitle ? nil : 1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(title)
+                                .font(typography.font(for: .session))
+                                .lineLimit(wrapsTitle ? nil : 1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        // One line of the title's font: its centre is the centre of the title's first line.
+                        Text(" ").font(typography.font(for: .session)).hidden()
+                            .alignmentGuide(.titleLine) { $0[VerticalAlignment.center] }
                     }
-                    // One line of the title's font: its centre is the centre of the title's first line.
-                    Text(" ").font(typography.font(for: .session)).hidden()
-                        .alignmentGuide(.titleLine) { $0[VerticalAlignment.center] }
+                    if let environment, let name = environment.shownName {
+                        MachineBlock(name: .plain(name), warns: environment.state.isWarning)
+                    }
                 }
                 if let hintTarget {
                     CardHintSlot(target: hintTarget)
@@ -308,12 +313,6 @@ struct CardHeader<Details: View>: View {
             .padding(.trailing, !isOpen && summary.isEmpty && cornerLabel == nil ? cornerWidth : 0)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { titleLine = $0 }
             HStack(spacing: 5) {
-                if environment?.state.isWarning == true {
-                    Image(systemName: "exclamationmark.triangle.fill").font(fontSize.font(9)).foregroundStyle(.yellow)
-                }
-                if let name = environment?.shownName {
-                    Text(name).font(fontSize.font(10)).foregroundStyle(.secondary).lineLimit(1)
-                }
                 details()
             }
             if let note {

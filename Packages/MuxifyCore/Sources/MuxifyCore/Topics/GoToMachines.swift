@@ -14,7 +14,7 @@ public struct MachineTarget: Equatable, Sendable {
 public struct GoToMachines {
     public struct Part {
         public let machine: String
-        /// What the machine's rows show before their details; nil for this Mac.
+        /// What the machine's rows show in the block after their title; nil for this Mac.
         public let shownName: String?
         /// Whether a Session can start there now.
         public let canStart: Bool
@@ -124,7 +124,7 @@ private extension PickCandidate where Payload == MachineTarget {
     /// The row as the list of several machines shows it.
     func on(_ name: String?, idSuffix: String) -> PickCandidate {
         PickCandidate(id: id + idSuffix, kind: kind, shadowedBy: shadowedBy.map { $0 + idSuffix }, symbol: symbol, title: title,
-                      isDestructive: isDestructive, fields: (name.map { [.detail($0)] } ?? []) + fields, note: note, trailing: trailing, mark: mark,
+                      isDestructive: isDestructive, machine: name, fields: fields, note: note, trailing: trailing, mark: mark,
                       lastVisit: lastVisit, isCurrent: isCurrent, isPinned: isPinned, unopened: unopened, activity: activity,
                       isSetAside: isSetAside, pick: pick, paste: paste)
     }

@@ -1488,8 +1488,8 @@ palette; another palette's keybinding switches to that one and keeps what you
 typed.
 
 While more than one Environment is shown, `topics` and `sessions` list the Topics,
-the Sessions and the folders of all of them. A Host's row has the Host's name in its
-details, and you can search for that name. `windows`, `agents` and `commands` stay
+the Sessions and the folders of all of them. A Host's row has the Host's name in a
+small block after its title, and you can search for that name. `windows`, `agents` and `commands` stay
 with the Environment of the Location. The machine buttons under the field (⌥1–⌥9)
 mark the machine of the highlighted row. On a Topic, a Session, a Window, an Agent or
 a Command they are locked. On a folder, you can select each machine where ↩ can start

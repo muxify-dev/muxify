@@ -2,6 +2,8 @@
 
 Decided on 2026-12-29, at Gleb's request.
 
+> **Changed by [ADR-0156](0156-a-block-after-the-title-names-the-host.md):** the Host's name is in a block after the row's title. It is not in grey in the details.
+
 > Changes one rule of [ADR-0142](0142-the-terminal-follows-the-locations-environment.md): not every Action of the store goes through the Active Environment's link. Changes one rule of [ADR-0149](0149-each-place-names-the-host-of-what-it-shows.md): the path of a step that covers every shown Environment names no Host. Follows [ADR-0150](0150-a-placing-action-puts-the-new-thing-on-the-target.md).
 
 With several Environments shown, Mark All as Read, Forget Settled Older Than… and Remove Worktree reached only the Active Environment. The one Board shows the cards of every machine, so the user read "All" as all of them, and had to visit each machine to finish one job.

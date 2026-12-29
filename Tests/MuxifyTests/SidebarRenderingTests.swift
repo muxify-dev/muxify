@@ -30,6 +30,41 @@ final class SidebarRenderingTests: XCTestCase {
         XCTAssertGreaterThan(cut.ink, 0)
     }
 
+    /// The Host's name is on the title's line, also with ⚠ and next to a title that is cut.
+    @MainActor func testAHostsNameAddsNoLineToACard() throws {
+        func card(_ title: String, _ environment: CardEnvironment?) throws -> (width: CGFloat, height: CGFloat, ink: Int) {
+            try render(CardHeader(title: title, isOpen: false, mark: nil, summary: "1 Window", environment: environment) { EmptyView() }
+                .environment(\.wrapsCardTitles, false), typography: SidebarTypography())
+        }
+        for title in ["Site", "A title long enough to need several lines in a narrow Sidebar card"] {
+            let local = try card(title, CardEnvironment(name: "Local", isLocal: true))
+            let host = try card(title, CardEnvironment(name: "Hetzner Workbench", isLocal: false))
+            let warns = try card(title, CardEnvironment(name: "Hetzner Workbench", isLocal: false, state: .unreachable))
+            XCTAssertEqual(try card(title, nil).ink, local.ink, "a Local card has no block")
+            XCTAssertEqual(host.height, local.height, title)
+            XCTAssertEqual(warns.height, local.height, title)
+            XCTAssertNotEqual(host.ink, local.ink, "no block: \(title)")
+            // Only a block that is not cut gets wider with ⚠. A cut one has the same size, so its ink can be the same.
+            if title == "Site" { XCTAssertGreaterThan(warns.ink, host.ink, "no ⚠") }
+        }
+    }
+
+    /// The age label of a Settled card leaves little room in the narrowest Sidebar. The block then takes one line under
+    /// the title, and the title does not split a word.
+    @MainActor func testInANarrowCardTheBlockGoesUnderTheTitle() throws {
+        func height(_ title: String, _ name: String, age: String?) throws -> CGFloat {
+            try render(CardHeader(title: title, isOpen: false, mark: nil, summary: "",
+                                  cornerLabel: age.map { CardCornerLabel(text: $0, accessibilityID: "age") },
+                                  environment: CardEnvironment(name: name, isLocal: name == "Local")) { EmptyView() },
+                       typography: SidebarTypography()).height
+        }
+        let local = try height("Payments", "Local", age: "15 days ago")
+        let host = try height("Payments", "Hetzner Workbench", age: "15 days ago")
+        XCTAssertGreaterThan(host, local, "the block has no line")
+        XCTAssertLessThan(host, local + 20, "the title split")
+        XCTAssertEqual(try height("Payments", "Hetzner Workbench", age: nil), try height("Payments", "Local", age: nil), "there is room beside it")
+    }
+
     /// The Sidebar puts `sidebar.titles.wrap` into the environment that CardHeader reads, and the card keeps its whole
     /// formatted title, which it also gives as its accessibility label.
     @MainActor func testTitlesWrapFalseFromTheConfigKeepsTheSidebarsLongCardTitleOnOneLine() throws {

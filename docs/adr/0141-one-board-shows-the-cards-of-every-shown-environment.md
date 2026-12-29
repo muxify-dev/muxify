@@ -2,6 +2,8 @@
 
 Decided on 2026-12-19, at Gleb's request.
 
+> **Changed by [ADR-0156](0156-a-block-after-the-title-names-the-host.md):** the Host's name, and ⚠, are in a block after the card's title, not in the details line.
+
 > **Changed by [ADR-0144](0144-the-environment-menu-shows-and-hides-each-environment-on-this-mac.md):** the Environment menu shows and hides each Environment, so `show(_:link:)` goes. The status button's menu is the Environment menu with its show switches.
 
 > **Changed by [ADR-0149](0149-each-place-names-the-host-of-what-it-shows.md):** the status button's label names the Active Environment and counts the others.

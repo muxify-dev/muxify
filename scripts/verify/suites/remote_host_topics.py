@@ -212,7 +212,9 @@ exec /bin/sh -c "$command"
         def listed(rs):
             seen[:] = [r.get('accessibilityIdentifier', '') for r in rs if r.get('accessibilityIdentifier', '').startswith('palette-')]
             return self.s.has(key, rs)
-        self.s.wait_rows(listed, lambda: 'Go to… does not list %s: %s' % (key, seen), seconds=30)
+        rs = self.s.wait_rows(listed, lambda: 'Go to… does not list %s: %s' % (key, seen), seconds=30)
+        label = self.s.row(key, rs).get('accessibilityLabel', '')
+        self.assertIn('host-only, Fixture, ', label, 'the row does not name its Host after the title')
         self.s.wait_rows(lambda rs: self.s.row('palette-machine-Fixture', rs).get('accessibilityValue') == 'on',
                          'the machine buttons do not mark the machine of the folder')
         self.s.act('press', key)

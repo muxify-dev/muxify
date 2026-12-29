@@ -210,11 +210,11 @@ struct CardEnvironment: Equatable {
 
     let name: String
     let isLocal: Bool
-    /// Its Host state: a card of an Environment that is not live is dimmed, and ⚠ starts its details line while it
+    /// Its Host state: a card of an Environment that is not live is dimmed, and ⚠ is in its block while it
     /// warns.
     var state: HostState = .live
 
-    /// The grey name at the start of the card's details line: a Host's name. A Local card shows none.
+    /// The name in the block after the card's title: a Host's name. A Local card shows none.
     var shownName: String? { isLocal ? nil : name }
     /// What VoiceOver reads after a card's title while more than one Environment is shown, Local too.
     var spoken: String { ", on " + name + state.spoken }
