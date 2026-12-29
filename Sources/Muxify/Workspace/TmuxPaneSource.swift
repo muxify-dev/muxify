@@ -197,7 +197,14 @@ final class TmuxPaneSource: PaneSource {
             if isDown { react(.userActed) }
             readKeys()
         }
-        readWindow(moves: window != followed)
+        if let window, window == previous {
+            // tmux can have moved this client since the last event, and a switch for a new size would undo that move.
+            // While the client is still here, `select-window` makes it the latest on the Window, whose size the Window takes.
+            request(["if-shell -F '#{==:#{window_id},\(window.rawValue)}' 'select-window -t \(window.rawValue)'"]) { _ in }
+            readWindow(moves: false)
+        } else {
+            readWindow(moves: window != followed)
+        }
         followed = nil
     }
 
