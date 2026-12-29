@@ -110,9 +110,13 @@ final class FakeEnvironmentLink: EnvironmentLink {
 
     /// Changes `tmux`, when the link has one, and answers what tmux prints. Before `connect` it fails `notReady`, as a
     /// link with no connection does.
+    /// Runs before tmux gets a view command. It can wait, or throw in tmux's place.
+    var interceptsView: ((ViewCommand) async throws -> Void)?
+
     func view(_ command: ViewCommand) async throws -> String {
         guard isConnected else { throw TmuxError.notReady }
         commands.append(command)
+        try await interceptsView?(command)
         return try tmux?.run(command) ?? ""
     }
 

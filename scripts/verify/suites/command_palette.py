@@ -183,12 +183,12 @@ class CommandPalette(unittest.TestCase):
             self.close_palette()
             sid = self.new_session('pj-move-src', self.beta)
             self.s.show(self.window_of(sid))
-            self.s.run_command('Move Session')
+            self.s.run_command('Move Session…')
             self.s.wait_rows(lambda rs: self.s.has('palette-row-new-topic', rs), 'Move did not open')
             self.s.act('action', 'palette-search', 'Back')
-            self.s.wait_rows(lambda rs: self.s.row('palette-search', rs).get('accessibilityValue') == 'Move Session'
+            self.s.wait_rows(lambda rs: self.s.row('palette-search', rs).get('accessibilityValue') == 'Move Session…'
                              and not self.s.has('palette-breadcrumb', rs), 'Back did not go back to the Commands search')
-            self.s.act('press', 'palette-row-command-Move Session')
+            self.s.act('press', 'palette-row-command-Move Session…')
             self.s.wait_rows(lambda rs: self.s.has('palette-row-new-topic', rs), 'Move did not open again after Back')
             rs = self.search('Moved by Pj', 'palette-row-new-topic')
             self.assertIn('“Moved by Pj”', self.describe('palette-row-new-topic', rs), 'New Topic is not titled by the query')

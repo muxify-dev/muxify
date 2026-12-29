@@ -96,6 +96,10 @@ final class ShownEnvironment {
     private(set) var state = HostState.connecting(isSlow: false)
     /// The Host's own Config, nil for Local and for a Host with none.
     private var hostConfig: LoadedConfig?
+    /// Where the Host's Config is, or would be, once the Host said it.
+    private(set) var configPath: String?
+    /// Whether the Host has a Config of its own.
+    var hasConfig: Bool { hostConfig != nil }
     /// Local's Config is known at once; a Host's when its link sends it.
     private var knowsConfig: Bool
     /// The local Config with the folders of this machine's Config (ADR 0142).
@@ -254,6 +258,7 @@ final class ShownEnvironment {
     /// The Host's Config names its SessionPaths. A look runs at once only when no saved one shows: a palette step that
     /// lists them asks for one.
     private func apply(_ file: HostConfig) {
+        configPath = file.path
         if let environment, let result = file.load(host: environment.host) {
             var loaded = hostConfig ?? LoadedConfig()
             loaded.update(with: result)

@@ -45,14 +45,14 @@ final class TerminalFollowsStoreTests: XCTestCase {
         app.store.toggleSidebarRail()
         XCTAssertEqual(app.store.headerTopicStrip?.title, "a")
         XCTAssertNil(app.store.headerTopicStrip?.host, "Local has no name")
-        app.palette.run("Rename Topic")
+        app.palette.run("Rename Topic…")
         XCTAssertEqual(app.palette.breadcrumb, "a › Rename")
         app.palette.close()
 
         try go(to: "b", of: app)
         await app.until("the Location did not go to b") { app.store.board.activeTopic == .topic("b") }
         XCTAssertEqual(app.store.headerTopicStrip?.host, "Hetzner")
-        app.palette.run("Rename Topic")
+        app.palette.run("Rename Topic…")
         XCTAssertEqual(app.palette.breadcrumb, "Hetzner · b › Rename")
         app.palette.run("Choose Unbenched…")
         XCTAssertEqual(app.palette.breadcrumb, "Choose Unbenched › Check", "its rows name the Environment of each card")
@@ -61,7 +61,7 @@ final class TerminalFollowsStoreTests: XCTestCase {
         app.hide(nil)
         await app.until("Local did not hide") { app.store.shownStates == nil }
         XCTAssertNil(app.store.headerTopicStrip?.host, "one Environment shown: no name")
-        app.palette.run("Rename Topic")
+        app.palette.run("Rename Topic…")
         XCTAssertEqual(app.palette.breadcrumb, "b › Rename")
     }
 

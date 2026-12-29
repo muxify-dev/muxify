@@ -140,6 +140,8 @@ enum PaletteFlow {
     case newWorktree
     /// Remove Worktree: the Muxify Worktree it removes. A confirm step comes next.
     case removeWorktree(RemoveWorktreeDraft)
+    /// Open Config on…: a row for each shown machine.
+    case openConfigOn
     /// Start a Session…: the folder of the first Session, when the server has none of the user's.
     case startSession
     /// New Folder: the folder of a `sessions.paths` root where it is made. Its name comes from the step before.
@@ -163,13 +165,13 @@ enum PaletteFlow {
         }
     }
 
-    /// Whether the step acts in the App Window's own Environment. Choose Unbenched, Forget Settled Older Than… and the
-    /// list of Remove Worktree cover every shown one, and their rows name theirs; Remove Worktree's confirm step names
-    /// the Worktree's. Browser History is this Mac's.
+    /// Whether the step acts in the App Window's own Environment. Choose Unbenched, Forget Settled Older Than…, Open
+    /// Config on… and the list of Remove Worktree cover every shown one, and their rows name theirs; Remove Worktree's
+    /// confirm step names the Worktree's. Browser History is this Mac's.
     @MainActor var actsInOwnEnvironment: Bool {
         switch self {
         case .check(let draft): draft.action != .chooseUnbenched
-        case .order, .clearHistory, .removeWorktree, .text(.forgetSettledDays): false
+        case .order, .clearHistory, .removeWorktree, .openConfigOn, .text(.forgetSettledDays): false
         case .confirm(let draft):
             switch draft.target {
             case .forgetSettled, .removeWorktree: false
@@ -191,6 +193,7 @@ enum PaletteFlow {
         case .worktreeStart: "Branch, or a ref to start at"
         case .newWorktree: "Repository or Worktree to start from"
         case .removeWorktree: "Muxify Worktree"
+        case .openConfigOn: "Which machine?"
         case .startSession: "Folder to start a Session in"
         case .newFolder: "Where?"
         case .text(.worktreeName): "Worktree name"
@@ -222,6 +225,8 @@ enum PaletteChoice: Equatable {
     case worktreeStart(WorktreeStart)
     /// A Muxify Worktree by its record's id on its machine, in Remove Worktree.
     case muxifyWorktree(OnMachine<String>)
+    /// A machine by its name, in Open Config on….
+    case openConfig(on: String)
     /// Remove Worktree's Force row.
     case force
     /// A card of the Board, in a step that chooses one.
@@ -259,6 +264,7 @@ extension CommandPalette {
             }
         case .newWorktree: return "New Worktree"
         case .removeWorktree: return "Remove Worktree"
+        case .openConfigOn: return "Open Config on"
         case .startSession: return "Start a Session"
         case .newFolder(let draft):
             switch draft.purpose {
@@ -428,6 +434,7 @@ extension CommandPalette {
         case .worktreeStart(let draft): return worktreeStartRows(draft, rules: store.config.rules(for: .worktreeStart))
         case .newWorktree: return newWorktreeRows(query: query, rules: store.config.rules(for: .newWorktree))
         case .removeWorktree(let draft): return removeWorktreeRows(draft, query: query, rules: store.config.rules(for: .removeWorktree))
+        case .openConfigOn: return openConfigRows()
         case .startSession: return catalog?.startSessionList(query: query, rules: store.config.rules(for: .startSession)) ?? .empty
         case .newFolder(let draft):
             return catalog?.newFolderParentList(draft.name, query: query, rules: store.config.rules(for: .newFolder)) ?? .empty
@@ -435,6 +442,20 @@ extension CommandPalette {
         case .text: return .empty
         case .confirm(let draft): return confirmationRows(draft)
         }
+    }
+
+    /// Every shown machine, in the Environment menu's order. A Host whose Config cannot open now cannot be chosen, and
+    /// its row says why.
+    private func openConfigRows() -> PickList<PaletteItem> {
+        let rows = machines.map { machine in
+            let name = machine.environment.name
+            let refusal = store?.configRefusal(of: machine)
+            return PickCandidate(id: "config-" + name, kind: .command, title: name,
+                                 pick: refusal.map { .blocked(reason: $0) }
+                                    ?? .available(PaletteItem(ref: .choice(.openConfig(on: name)))))
+        }
+        return FuzzyRanker.list([PickSectionInput(id: "machines", rule: .ranked(showsWhenEmpty: true), candidates: rows, shorterTitleFirst: false)],
+                                query: FuzzyQuery(query), rules: PickRules())
     }
 
     /// A typed ref first, then HEAD, then each local branch. A branch that another Worktree has checked out cannot be
@@ -764,6 +785,9 @@ extension CommandPalette {
         case (.check, .check(let id)): returnOnCheck(id)
         case (.order(let draft), .position(let id)): order(draft.placing(id))
         case (.replaceFromBench(let card), .card(let benched)): store.replaceFromBench(card, with: benched)
+        case (.openConfigOn, .openConfig(let machine)):
+            close()
+            store.openConfig(on: machine)
         case (.clearHistory, .clearHistory(let range)):
             close()
             store.browserHistory.clear(range)

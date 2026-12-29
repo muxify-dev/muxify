@@ -600,6 +600,8 @@ final class WorkspaceStore {
         // The Shown Environment has already read its Board. Use that read to attach to the
         // picked Window directly, before a fresh read can point at a different Session.
         var destination: WindowID?
+        /// The Session of a destination that `windows` does not list yet.
+        var unlisted: Target?
         if nativeVisit, resumed == nil || resumed is NativePanes {
             windows = shown.windows
             sessionActivity = shown.sessionActivity
@@ -607,6 +609,9 @@ final class WorkspaceStore {
             panes = []
             receive(.topics(shown.contents))
             switch arrival {
+            case .window(let id, let session):
+                destination = id
+                unlisted = Target(sessionID: session, windowID: id.rawValue, path: nil)
             case .card(let group): destination = entryWindow(of: group).flatMap { WindowID(rawValue: $0.id) }
             case .session(let id):
                 destination = EntryWindow.ofSession(windows.filter { $0.sessionID == id }).flatMap { WindowID(rawValue: $0.id) }
@@ -624,7 +629,7 @@ final class WorkspaceStore {
         // The held order is of the Environments that are shown beside the Location's now.
         if heldOrders != nil { heldOrders = Dictionary(shownEnvironments.map { ($0.name, $0.contents) }, uniquingKeysWith: { first, _ in first }) }
         self.arrival = destination == nil ? arrival : nil
-        startConnection(connected: true, destination: destination)
+        startConnection(connected: true, destination: destination, target: unlisted)
         if nativeVisit, destination == nil, case .card(let group) = arrival {
             // A Host can send Topic records before it lists its Sessions. Select the card
             // now. The Router leaves its Empty Topic page when a read finds its Window.
@@ -640,6 +645,8 @@ final class WorkspaceStore {
 
     enum Arrival {
         case card(TopicGroupID)
+        /// A Window made just before the visit, which no read lists yet: the one with the editor of Open Config on….
+        case window(WindowID, session: String)
         /// A Session, by its tmux id.
         case session(String)
     }
@@ -2495,7 +2502,7 @@ final class WorkspaceStore {
 
     /// Starts using the link. The link of a visited Environment is connected already, and a Terminal that still runs
     /// its Client needs no attach (ADR 0142).
-    private func startConnection(connected: Bool = false, destination: WindowID? = nil) {
+    private func startConnection(connected: Bool = false, destination: WindowID? = nil, target: Target? = nil) {
         guard !isTransitioning else { return }
         if !connected {
             do { try link.connect() }
@@ -2520,7 +2527,7 @@ final class WorkspaceStore {
         }
         isLinked = true
         if let destination {
-            route(.go(.window(destination), readsOnArrival: true), reconnectIfNeeded: false)
+            route(.go(.window(destination), readsOnArrival: true), target: target, reconnectIfNeeded: false)
         }
         if !link.isOnThisMac {
             environmentStatus = "Connecting to \(environmentName)…"
@@ -2977,6 +2984,7 @@ final class WorkspaceStore {
             switch arrival {
             case .card(let id): goToTopic(id)
             case .session(let id): goToSession(id)
+            case .window(let id, let session): switchClient(to: Target(sessionID: session, windowID: id.rawValue, path: nil))
             }
         }
         updateTopicSelection()
@@ -3900,31 +3908,149 @@ final class WorkspaceStore {
         if palette.allSources.contains(.sessions) { shownEnvironments.forEach { $0.refreshSessionPaths() } }
     }
 
-    /// Opens the Config this App Window uses. A Remote Environment's own
-    /// Config opens in that machine's editor, in a new tmux Window.
+    /// Open Config, from Commands and the menu: Local's while more than one machine is shown, else that of the one
+    /// shown (ADR 0154).
     func openConfig() {
+        openConfig(on: shownEnvironments.isEmpty ? environmentName : CardEnvironment.localName)
+    }
+
+    /// Open Config on…: the step that asks for the machine.
+    func presentOpenConfig(keepingHistory: Bool = false) {
+        // A Sessions-only Host sends its Config only when asked.
+        shownEnvironments.forEach { $0.link.reloadConfig() }
+        palette.begin(.openConfigOn, keepingHistory: keepingHistory)
+    }
+
+    /// Opens the Config of the machine `machine`. Local's opens in this Mac's editor. A Host's own opens in that
+    /// Host's editor, in a new tmux Window, and the App Window goes there.
+    func openConfig(on machine: String) {
+        if machine == environmentName {
+            openOwnConfig()
+        } else if let shown = shownEnvironments.first(where: { $0.name == machine }) {
+            openConfig(of: shown)
+        } else if machine == CardEnvironment.localName {
+            configStore.openInEditor()
+        }
+    }
+
+    private func openOwnConfig() {
         guard !link.isOnThisMac else {
             configStore.openInEditor()
             return
         }
-        guard isConnected else { return }
-        guard remoteConfig != nil, let path = remoteConfigPath else {
-            let file = remoteConfigPath.map { Paths.tildify($0, home: homeDirectory) } ?? "~/.config/muxify/config.yaml"
-            let pressed = ModalAlert.show(ModalAlert.Request(
-                title: "\(environmentName) has no Muxify Config",
-                text: "This App Window uses your local Config. To give \(environmentName) its own, create \(file) there.",
-                buttons: ["Open Local Config", "Cancel"]))
-            if pressed == 0 { configStore.openInEditor() }
+        guard isConnected else {
+            showNoConfig(on: environmentName, PaletteMachine(self).connectionRefusal ?? "\(environmentName) is not connected.")
             return
         }
-        guard let sessionID = selectedWindow?.sessionID ?? windows.first?.sessionID else { return }
-        // Run by tmux's default shell, which may be fish: plain words only.
-        let editor = "sh -c " + Tmux.shellQuote("exec \"${VISUAL:-${EDITOR:-vi}}\" \"$1\"") + " sh " + Tmux.shellQuote(path)
-        sendView(.newWindow(target: "\(sessionID):", after: false, directory: homeDirectory, command: editor)) { [weak self] result in
-            guard let self, case .success(let output) = result else { return }
-            let windowID = output.trimmingCharacters(in: .whitespacesAndNewlines)
-            self.switchClient(to: Target(sessionID: sessionID, windowID: windowID, path: nil))
+        guard remoteConfig != nil, let path = remoteConfigPath else {
+            offerLocalConfig(insteadOf: remoteConfigPath, on: environmentName, home: homeDirectory)
+            return
         }
+        guard let sessionID = selectedWindow?.sessionID ?? windows.first?.sessionID else {
+            showNoSessionForConfig(on: environmentName)
+            return
+        }
+        openEditor(on: path, in: sessionID, home: homeDirectory, machine: environmentName, through: link) { [weak self] window in
+            self?.switchClient(to: Target(sessionID: sessionID, windowID: window.rawValue, path: nil))
+        }
+    }
+
+    private func openConfig(of shown: ShownEnvironment) {
+        guard !shown.link.isOnThisMac else {
+            configStore.openInEditor()
+            return
+        }
+        guard let path = shown.configPath, PaletteMachine(shown).connectionRefusal == nil else {
+            showNoConfig(on: shown.name, configRefusal(of: PaletteMachine(shown)) ?? "\(shown.name) is not connected.")
+            return
+        }
+        guard shown.hasConfig else {
+            offerLocalConfig(insteadOf: path, on: shown.name, home: shown.homeDirectory)
+            return
+        }
+        guard let sessionID = Self.initialWindow(in: shown.windowsWithActivity)?.sessionID else {
+            showNoSessionForConfig(on: shown.name)
+            return
+        }
+        shown.userActed()
+        openEditor(on: path, in: sessionID, home: shown.homeDirectory, machine: shown.name, through: shown.link) { [weak self] window in
+            self?.visit(shown, arrivingAt: .window(window, session: sessionID))
+        }
+    }
+
+    /// Runs the Host's editor on its Config `path` in a new Window of `sessionID`, then calls `go` with that Window.
+    /// When the Window does not open or closes at once, a message says so and the App Window stays.
+    private func openEditor(on path: String, in sessionID: String, home: String, machine: String, through link: EnvironmentLink,
+                            go: @escaping (WindowID) -> Void) {
+        let command = editorWindow(for: path, in: sessionID, home: home)
+        let start = (generation: generation, location: location, invocation: palette.invocation)
+        Task { [weak self] in
+            do {
+                let output = try await link.view(command)
+                guard let window = WindowID(rawValue: output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                    self?.showNoWindowForConfig(on: machine)
+                    return
+                }
+                // To go to a Window that is gone would leave the App Window with no Terminal. tmux can answer for a
+                // missing Window without an error, so only its id in the answer says that it is there.
+                let found = try? await link.view(.activePane(window: window.rawValue))
+                guard let self else { return }
+                guard found?.contains(window.rawValue) == true else {
+                    self.showNoConfig(on: machine, "The editor on \(machine) closed at once. Check $VISUAL and $EDITOR there.")
+                    return
+                }
+                // A move made while the Host answered is newer, so it wins (ADR 0044).
+                guard self.generation == start.generation, self.location == start.location, !self.isTransitioning,
+                      self.palette.invocation == start.invocation,
+                      self.link === link || self.shownEnvironments.contains(where: { $0.link === link }) else {
+                    self.pills.show(Pill(.explanation, title: "Opened the Config of \(machine)", value: "In a new tmux Window there"))
+                    return
+                }
+                go(window)
+            } catch {
+                Diagnostics.report("tmux command failed: \(error)")
+                self?.showNoWindowForConfig(on: machine)
+            }
+        }
+    }
+
+    /// Why the Config of `machine` cannot open now, or nil when it can.
+    func configRefusal(of machine: PaletteMachine) -> String? {
+        let name = machine.environment.name
+        guard !machine.environment.isLocal else { return nil }
+        if let refusal = machine.connectionRefusal { return refusal }
+        guard let shown = shownEnvironments.first(where: { $0.name == name }), !shown.link.isOnThisMac, shown.configPath == nil else { return nil }
+        // The link of a Sessions-only Host reads the Config only once the App Window was there.
+        if case .sessionsOnly = machine.environment.state { return "Go to \(name) first: Muxify has not read its Config." }
+        return "Reading the Config of \(name)…"
+    }
+
+    private func editorWindow(for path: String, in sessionID: String, home: String) -> ViewCommand {
+        // Run by tmux's default shell, which may be fish: plain words only. The variable has no quotes, so that
+        // "code --wait" is a program and its argument.
+        let editor = "sh -c " + Tmux.shellQuote("exec ${VISUAL:-${EDITOR:-vi}} \"$1\"") + " sh " + Tmux.shellQuote(path)
+        return .newWindow(target: "\(sessionID):", after: false, directory: home, command: editor)
+    }
+
+    private func offerLocalConfig(insteadOf path: String?, on machine: String, home: String) {
+        let file = path.map { Paths.tildify($0, home: home) } ?? "~/.config/muxify/config.yaml"
+        let pressed = ModalAlert.show(ModalAlert.Request(
+            title: "\(machine) has no Muxify Config",
+            text: "This App Window uses your local Config. To give \(machine) its own, create \(file) there.",
+            buttons: ["Open Local Config", "Cancel"]))
+        if pressed == 0 { configStore.openInEditor() }
+    }
+
+    private func showNoSessionForConfig(on machine: String) {
+        showNoConfig(on: machine, "\(machine) has no tmux Session for the editor's Window. Start a Session there first.")
+    }
+
+    private func showNoWindowForConfig(on machine: String) {
+        showNoConfig(on: machine, "\(machine) did not open a new Window.")
+    }
+
+    private func showNoConfig(on machine: String, _ reason: String) {
+        showAlert("Could not open the Config of \(machine)", reason)
     }
 
     /// Runs the Git View's editor command for `file` at `line` in a new Window

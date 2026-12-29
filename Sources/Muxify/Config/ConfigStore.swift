@@ -34,6 +34,13 @@ final class ConfigStore {
         filesStamp = stampFiles()
     }
 
+    /// Shows a file in this Mac's editor. A test replaces it, so that no editor opens on the user's screen.
+    @ObservationIgnored var showInEditor: (URL) -> Void = { url in
+        let workspace = NSWorkspace.shared
+        guard let editor = workspace.urlForApplication(toOpen: url) ?? workspace.urlForApplication(toOpen: .plainText) else { return }
+        workspace.open([url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     /// Must run before any terminal is created.
     @MainActor func start() {
         GhosttyRuntime.shared.start(ghosttyConfigFile: config.ghosttyConfigFile, theme: config.ghosttyTheme,
@@ -79,9 +86,7 @@ final class ConfigStore {
                 return
             }
         }
-        let workspace = NSWorkspace.shared
-        guard let editor = workspace.urlForApplication(toOpen: url) ?? workspace.urlForApplication(toOpen: .plainText) else { return }
-        workspace.open([url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+        showInEditor(url)
     }
 
     private func load() {

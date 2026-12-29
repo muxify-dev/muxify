@@ -70,7 +70,7 @@ class FocusPalette(PaletteFixture):
     def rename_keeps_focus_in_the_terminal(self):
         self.shown_topic('fpr-rename')
         self.focus_terminal()
-        self.s.run_command('Rename Topic')
+        self.s.run_command('Rename Topic…')
         self.s.wait_rows(lambda rs: 'Rename' in self.text('palette-breadcrumb', rs), 'Rename Topic did not open its step')
         self.s.act('set', 'palette-search', 'Renamed fpr')
         self.s.act('action', 'palette-search', 'Accept')

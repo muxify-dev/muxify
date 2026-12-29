@@ -83,10 +83,10 @@ final class PaletteActionsTests: XCTestCase {
         let (app, _) = try await showingASession()
         let windows = app.tmux.windows, panes = app.tmux.panes
         for scope in ["Pane", "Window", "Session"] {
-            app.palette.run("Move " + scope)
+            app.palette.run("Move \(scope)…")
             XCTAssertEqual(app.palette.breadcrumb?.hasPrefix(scope + " "), true, "Move \(scope) opened on another scope: \(app.palette.breadcrumb ?? "none")")
             app.palette.back()
-            XCTAssertEqual(app.palette.query, "Move " + scope, "Back did not go back to the search")
+            XCTAssertEqual(app.palette.query, "Move \(scope)…", "Back did not go back to the search")
             XCTAssertNil(app.palette.breadcrumb, "Back stayed in the step")
             app.palette.close()
         }
@@ -103,16 +103,16 @@ final class PaletteActionsTests: XCTestCase {
         try await app.show(window)
         try app.tmux.renameWindow(window, to: "Before rename")
         await app.until("the store did not read the Window's name") { app.store.selectedWindow?.name == "Before rename" }
-        app.palette.run("Rename a Window")
+        app.palette.run("Rename a Window…")
         XCTAssertEqual(app.palette.query, "Before rename", "Rename did not start with the Window's name")
         app.palette.type("")
         app.palette.back()
-        XCTAssertEqual(app.palette.query, "Rename a Window")
+        XCTAssertEqual(app.palette.query, "Rename a Window…")
         XCTAssertNil(app.palette.breadcrumb)
         app.palette.close()
         XCTAssertTrue(app.sentNothing, "Back renamed the Window")
 
-        app.palette.run("Rename a Window")
+        app.palette.run("Rename a Window…")
         app.palette.type("After rename")
         app.palette.accept()
         await app.sent(1)
@@ -123,13 +123,13 @@ final class PaletteActionsTests: XCTestCase {
         await app.until("the store did not read the Topic") { app.store.records.contains { $0.id == "rename-empty" } }
         app.store.goToTopic(.topic("rename-empty"))
         await app.until("the Empty Topic page did not open") { app.store.location == .emptyTopic(.topic("rename-empty")) }
-        XCTAssertFalse(app.palette.offers("Rename a Window"), "Rename a Window is offered with no Window")
+        XCTAssertFalse(app.palette.offers("Rename a Window…"), "Rename a Window is offered with no Window")
     }
 
     func testOnANoTopicSessionCommandsLeaveOutTheTopicAndTabActions() async throws {
         let (app, _) = try await showingASession()
-        for title in ["Add a Session", "Settle Topic", "Move Pane with Active Tab", "Remove Session from Topic", "Forget Topic",
-                      "Rename Topic", "Move Topic Down", "Pin", "Set Topic Note", "Clear Topic Note"] {
+        for title in ["Add a Session…", "Settle Topic…", "Move Pane with Active Tab…", "Remove Session from Topic", "Forget Topic…",
+                      "Rename Topic…", "Move Topic Down", "Pin", "Set Topic Note…", "Clear Topic Note"] {
             XCTAssertFalse(app.palette.offers(title), "\(title) is offered with nothing to act on")
         }
     }

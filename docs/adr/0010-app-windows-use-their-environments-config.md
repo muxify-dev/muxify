@@ -1,5 +1,7 @@
 # An App Window uses the Config of its Environment's machine
 
+> **Changed by [ADR-0154](0154-an-ellipsis-marks-a-command-that-asks-first.md):** while more than one Environment is shown, Open Config opens the local Config, and Open Config on… opens that of any shown machine.
+
 > **Changed by [ADR-0144](0144-the-environment-menu-shows-and-hides-each-environment-on-this-mac.md):** the Environment menu shows Environments in the App Window, so an App Window has the Config of its own machine only while it shows one Environment.
 
 > **Changed by [ADR-0142](0142-the-terminal-follows-the-locations-environment.md):** while more than one Environment is shown, the App Window runs with the local Config, and takes from the Active Environment's Host only what names folders there: `sessions`, `pick_lists` and the Muxify Worktrees' folder. With one Environment shown, this ADR applies as written.

@@ -287,7 +287,7 @@ final class AllMachinesTests: XCTestCase {
         let (app, other) = try await twoEnvironments()
         listsWorktrees(app.link, "mine")
         listsWorktrees(other.link, "theirs")
-        app.palette.run("Remove Worktree")
+        app.palette.run("Remove Worktree…")
         await app.until("the list lacks a machine: \(app.palette.rowIDs)") { app.palette.rows.count == 2 }
         XCTAssertEqual(app.palette.breadcrumb, "Remove Worktree")
         XCTAssertEqual(Set(app.palette.rowIDs), ["muxify-worktree-w1", "muxify-worktree-w1-on-Hetzner"])
@@ -306,7 +306,7 @@ final class AllMachinesTests: XCTestCase {
         listsWorktrees(app.link, "mine")
         let gate = Gate()
         other.link.interceptsRequest = { _ in await gate.wait(); return .worktrees([]) }
-        app.palette.run("Remove Worktree")
+        app.palette.run("Remove Worktree…")
         await app.until("this Mac's row did not show") { app.palette.rowIDs == ["muxify-worktree-w1"] }
         XCTAssertEqual(app.palette.note, "Reading the Muxify Worktrees of Hetzner…")
         gate.open()
@@ -317,7 +317,7 @@ final class AllMachinesTests: XCTestCase {
         listsWorktrees(app.link, "mine")
         let gate = Gate()
         other.link.interceptsRequest = { [list = EnvironmentResponse.worktrees([worktree("w1", "a-first-by-name")])] _ in await gate.wait(); return list }
-        app.palette.run("Remove Worktree")
+        app.palette.run("Remove Worktree…")
         await app.until("this Mac's row did not show") { app.palette.rowIDs == ["muxify-worktree-w1"] }
         app.palette.press("muxify-worktree-w1")
         gate.open()
@@ -337,7 +337,7 @@ final class AllMachinesTests: XCTestCase {
         other.link.afterRead = { await gate.wait() }
         other.link.send(.unreachable(TmuxError.failed(status: 255, stderr: "Permission denied (publickey).")))
         await app.until("Hetzner is still live") { app.store.paletteMachines.last?.environment.state.isLive == false }
-        app.palette.run("Remove Worktree")
+        app.palette.run("Remove Worktree…")
         await app.until("this Mac's row did not show") { app.palette.rowIDs == ["muxify-worktree-w1"] }
         XCTAssertEqual(app.palette.note?.contains("Hetzner"), true, "\(String(describing: app.palette.note))")
         gate.open()
@@ -352,7 +352,7 @@ final class AllMachinesTests: XCTestCase {
         let (app, other) = try await twoEnvironments()
         listsWorktrees(app.link, "mine")
         await disconnect(app, other)
-        app.palette.run("Remove Worktree")
+        app.palette.run("Remove Worktree…")
         await app.until("this Mac's row did not show") { app.palette.rowIDs == ["muxify-worktree-w1"] }
         XCTAssertEqual(app.palette.note?.contains("Hetzner"), true, "\(String(describing: app.palette.note))")
         XCTAssertEqual(other.link.requests, [])
@@ -362,7 +362,7 @@ final class AllMachinesTests: XCTestCase {
         let (app, other) = try await twoEnvironments()
         listsWorktrees(app.link, "mine")
         other.link.failsRequests = diskFull
-        app.palette.run("Remove Worktree")
+        app.palette.run("Remove Worktree…")
         await app.until("the note does not name Hetzner: \(String(describing: app.palette.note))") {
             app.palette.note == "Hetzner: The disk is full."
         }
@@ -375,7 +375,7 @@ final class AllMachinesTests: XCTestCase {
         other.link.interceptsRequest = { [list = EnvironmentResponse.worktrees([worktree("w2", "theirs")]), diskFull] request in
             if case .listWorktrees = request.command { list } else { .failed(diskFull) }
         }
-        app.palette.run("Remove Worktree")
+        app.palette.run("Remove Worktree…")
         await app.until("the list lacks a machine: \(app.palette.rowIDs)") { app.palette.rows.count == 2 }
         app.palette.press("muxify-worktree-w2-on-Hetzner")
         app.palette.accept()
@@ -389,7 +389,7 @@ final class AllMachinesTests: XCTestCase {
         app.link.interceptsRequest = { _ in .worktrees([]) }
         let gate = Gate()
         other.link.interceptsRequest = { _ in await gate.wait(); return .worktrees([]) }
-        app.palette.run("Remove Worktree")
+        app.palette.run("Remove Worktree…")
         XCTAssertEqual(app.palette.note, "Reading the Muxify Worktrees…")
         await app.until("Hetzner was not asked") { gate.holds }
         XCTAssertNotEqual(app.palette.note, "Muxify made no Worktree here yet.")
@@ -403,8 +403,8 @@ final class AllMachinesTests: XCTestCase {
         let (app, other) = try await twoEnvironments()
         app.link.interceptsRequest = { _ in .worktrees([]) }
         listsWorktrees(other.link, "theirs")
-        XCTAssertTrue(app.palette.offers("Remove Worktree"))
-        app.palette.run("Remove Worktree")
+        XCTAssertTrue(app.palette.offers("Remove Worktree…"))
+        app.palette.run("Remove Worktree…")
         await app.until("Hetzner's row did not show") { app.palette.rowIDs == ["muxify-worktree-w1-on-Hetzner"] }
         app.palette.press("muxify-worktree-w1-on-Hetzner")
         app.palette.accept()
@@ -419,7 +419,7 @@ final class AllMachinesTests: XCTestCase {
         app.link.interceptsRequest = { _ in await gate.wait(); return nil }
         app.store.renameTopic("a", to: "A")
         await app.until("the rename did not start") { gate.holds }
-        XCTAssertFalse(app.palette.offers("Remove Worktree"))
+        XCTAssertFalse(app.palette.offers("Remove Worktree…"))
         gate.open()
         await app.until("the rename did not end") { !app.store.changingTopic }
     }
@@ -432,7 +432,7 @@ final class AllMachinesTests: XCTestCase {
             await gate.wait()
             return .failed(diskFull)
         }
-        app.palette.run("Remove Worktree")
+        app.palette.run("Remove Worktree…")
         await app.until("this Mac's row did not show") { app.palette.rowIDs == ["muxify-worktree-w1"] }
         app.palette.press("muxify-worktree-w1")
         app.palette.accept()
