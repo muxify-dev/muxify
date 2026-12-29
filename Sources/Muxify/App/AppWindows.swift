@@ -21,7 +21,7 @@ final class AppWindows {
     @ObservationIgnored private let terminals: Terminals
     @ObservationIgnored private let initialEnvironmentName: String?
     /// The show switches that this Mac kept at launch. An App Window whose restore state has none takes these, whatever
-    /// App Window took focus before it (ADR 0149).
+    /// App Window took focus before it (ADR 0158).
     @ObservationIgnored private let shownAtLaunch: ShownEnvironmentNames
     /// The show switches that this Mac keeps: those of the App Window that was focused last.
     @ObservationIgnored private var keptShown: ShownEnvironmentNames

@@ -1,6 +1,6 @@
 # The Environment menu shows and hides each Environment on this Mac
 
-> **Changed by [ADR-0149](0149-each-app-window-has-its-own-shown-environments.md):** each App Window has its own show switches, and a switch changes only its App Window. This Mac keeps those of the App Window that was focused last.
+> **Changed by [ADR-0158](0158-each-app-window-has-its-own-shown-environments.md):** each App Window has its own show switches, and a switch changes only its App Window. This Mac keeps those of the App Window that was focused last.
 
 Decided on 2026-12-19, at Gleb's request.
 

@@ -4,7 +4,7 @@ import Foundation
 struct AppWindowRequest: Codable, Hashable, Identifiable {
     let id: UUID
     var environmentName: String?
-    /// Its show switches (ADR 0149). Nil in the restore state of a version whose App Windows shared them.
+    /// Its show switches (ADR 0158). Nil in the restore state of a version whose App Windows shared them.
     var shown: ShownEnvironmentNames?
 
     init(id: UUID = UUID(), environmentName: String? = nil, shown: ShownEnvironmentNames? = nil) {

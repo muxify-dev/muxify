@@ -300,7 +300,7 @@ exec /bin/sh -c "$command"
         self.assertEqual(self.s.tmux('list-clients').strip(), '', 'the quit left the Terminal\'s Client attached')
 
     def quit_keeps_the_app_windows(self):
-        """Each App Window comes back with its size and its own show switches (ADR 0149)."""
+        """Each App Window comes back with its size and its own show switches (ADR 0158)."""
         subprocess.run(['defaults', 'write', self.s.bundle_id, 'NSQuitAlwaysKeepsWindows', '-bool', 'YES'], check=True)
         self.addCleanup(self.forget_the_app_windows)
         self.s.regular_app = True
@@ -328,7 +328,7 @@ exec /bin/sh -c "$command"
         def kept():
             windows = shown()
             return ([size for size, _ in windows] == [(1300, 700), WINDOW_SIZE]
-                    and windows[0][1].startswith('2 Environments') and windows[1][1] == 'Local')
+                    and re.match(r'(.+, )?2 Environments\b', windows[0][1]) and windows[1][1] == 'Local')
         wait(kept, lambda: '%s the App Windows are %s: not the 1300 x 700 one on 2 Environments and the other on Local' % (when, shown()))
 
     def forget_the_app_windows(self):

@@ -156,7 +156,7 @@ final class AppWindowsTests: XCTestCase {
         }
     }
 
-    /// ADR 0149: the Environment menu's show switch changes only the App Window whose store turned it, and opens no
+    /// ADR 0158: the Environment menu's show switch changes only the App Window whose store turned it, and opens no
     /// window. The last shown Environment of each App Window stays shown.
     @MainActor func testAShowSwitchChangesOnlyItsOwnAppWindow() throws {
         try withWindows(showing: nil) { windows, _ in

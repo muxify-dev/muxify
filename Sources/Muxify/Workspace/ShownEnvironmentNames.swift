@@ -2,7 +2,7 @@ import Foundation
 import MuxifyCore
 
 /// The Environments that an App Window shows: the show switches of its Environment menu (ADR 0144). Each App Window has
-/// its own, and its Location is on one of them (ADR 0149). It keeps names, so a Remote Environment that the Config
+/// its own, and its Location is on one of them (ADR 0158). It keeps names, so a Remote Environment that the Config
 /// removes is not shown, and one that comes back with its name is shown again.
 struct ShownEnvironmentNames: Codable, Equatable {
     var showsLocal: Bool

@@ -1623,7 +1623,7 @@ final class WorkspaceStore {
     private(set) var shownEnvironments: [ShownEnvironment] = []
 
     /// The Environments that this App Window shows, nil for Local, in the Environment menu's order, as the app last gave
-    /// them (ADR 0149). Nil until it gives them: the store then shows only its own.
+    /// them (ADR 0158). Nil until it gives them: the store then shows only its own.
     private(set) var environmentsToShow: [RemoteEnvironment?]?
     /// Turns the show switch of an Environment, nil for Local, in this App Window: the app keeps its switches.
     @ObservationIgnored var onToggleShown: ((String?) -> Void)?
