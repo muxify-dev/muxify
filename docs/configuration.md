@@ -798,6 +798,12 @@ With it on:
   takes the keys and ends by itself. Copy mode and tmux's other modes show in
   one too, for as long as the active Pane is in the mode, also when a script
   started it.
+- A popup or a menu that a program in a Pane opens itself, such as
+  `fzf --tmux` or `tmux display-popup` in a script, does not show. tmux ends the
+  command at once with exit status 0, does not run the popup's program, and does
+  not tell Muxify. A script can ask first: `tmux display-message -p
+  '#{client_control_mode}'` prints `1` with Native Panes. Then use
+  `fzf --height`, or open the popup from a tmux key binding.
 - tmux shows no status line where the Terminal is, whatever
   `ui.status_line.enabled` says.
 - tmux's own mouse bindings do not run: a click selects a Pane, a mouse report

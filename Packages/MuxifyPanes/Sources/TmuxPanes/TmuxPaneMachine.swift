@@ -30,6 +30,7 @@ public struct TmuxPaneMachine: PaneMachine {
 
     public private(set) var shown: (layout: WindowLayout, zoomed: PaneID?, active: PaneID)?
     private var panes: [PaneID: ScreenState] = [:]
+    private var titles: [PaneID: ProgramTitle] = [:]
     private var serial = 0
 
     private enum ScreenState {
@@ -70,7 +71,7 @@ public struct TmuxPaneMachine: PaneMachine {
             shown = nil
             return keepScreens(of: [])
         case .output(let pane, let data):
-            return isShown(pane) ? [.output(pane, data)] : []
+            return isShown(pane) ? [.output(pane, titles[pane, default: ProgramTitle()].removed(from: data))] : []
         case .paused(let pane):
             return panes[pane] == nil ? [] : readScreen(of: pane)
         case .layout(let layout, let zoomed, let active):
@@ -108,6 +109,7 @@ public struct TmuxPaneMachine: PaneMachine {
                 actions.append(.cancel(.retry(wait.read)))
             }
             panes[pane] = nil
+            titles[pane] = nil
         }
         return actions
     }
@@ -167,7 +169,10 @@ public struct TmuxPaneMachine: PaneMachine {
         if again { return actions + readScreen(of: pane) }
         let screen = PaneScreen(state: String(decoding: state, as: UTF8.self), history: replies[2].lines,
                                 visible: replies[3].lines, saved: replies[4].lines, pending: replies[5].lines)
-        actions.append(.screen(pane, screen.bytes))
+        // The screen ends with the start of a sequence that the Pane has not finished, so a title can go on after it.
+        var title = ProgramTitle()
+        actions.append(.screen(pane, title.removed(from: screen.bytes)))
+        titles[pane] = title
         return actions
     }
 }

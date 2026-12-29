@@ -190,6 +190,21 @@ final class TmuxPaneSourceTests: XCTestCase {
         try await eventually("the character did not come whole") { self.text(of: id).contains("1mred€") }
     }
 
+    func testATitleOfAProgramShowsNothingAlsoWhereTheScreenCutsIt() async throws {
+        let go = directory.appendingPathComponent("go").path
+        let wait = "while [ ! -e \(go)$n ]; do sleep 0.1; done"
+        let window = try start("printf 'a\\033kcut-'; n=1; \(wait); printf 'title\\033\\\\b\\033kwhole-title\\033\\\\c\\n'; exec cat")
+        let id = try pane(window.rawValue)
+        try await printed("a", in: id)
+        source.show(window, columns: 80, rows: 24)
+        try await eventually("no screen") { !self.screens(of: id).isEmpty }
+        XCTAssertTrue(FileManager.default.createFile(atPath: go + "1", contents: nil))
+        try await eventually("no output") { self.text(of: id).contains("c\r\n") }
+        XCTAssertFalse(text(of: id).contains("cut-"), text(of: id).debugDescription)
+        XCTAssertFalse(text(of: id).contains("title"), text(of: id).debugDescription)
+        try await printed("abc", in: id)
+    }
+
     func testAProgramsModesAndItsAlternateScreenAreInTheScreen() async throws {
         let window = try start("printf 'below\\n\\033[?1049h\\033[?1000h\\033[?1006h\\033[?2004h\\033[?25labove'; exec sleep 1000")
         let id = try pane(window.rawValue)
