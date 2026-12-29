@@ -2,6 +2,8 @@
 
 Decided on 2026-12-28, at Gleb's request.
 
+> **Changed by [ADR-0157](0157-the-rail-has-two-letters-of-a-host.md):** a cell of the Sidebar rail has at most two letters of the Host's name, not only the first one.
+
 > **Changed by [ADR-0156](0156-a-block-after-the-title-names-the-host.md):** on a card, the Host's name is in a block after the title. It is not plain text in the details line.
 
 > Changes the status button's label of [ADR-0141](0141-one-board-shows-the-cards-of-every-shown-environment.md). The other parts of ADR-0141 stay. [ADR-0153](0153-a-command-with-no-single-target-acts-on-every-shown-environment.md) changes the path of the steps that cover every shown Environment.
