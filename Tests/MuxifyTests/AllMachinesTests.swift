@@ -160,7 +160,7 @@ final class AllMachinesTests: XCTestCase {
         XCTAssertEqual(app.palette.rows.first?.trailing, "2 Topics")
         app.palette.accept()
         XCTAssertEqual(app.palette.rowIDs, ["forget-settled-theirs-on-Hetzner", "forget-settled-mine"])
-        XCTAssertEqual(app.palette.rows.map { $0.detail.text }, ["Hetzner", ""])
+        XCTAssertEqual(app.palette.rows.map { $0.machine?.text }, ["Hetzner", nil])
         confirm(app)
         await app.until("the palette did not close") { !app.palette.isOpen }
         XCTAssertEqual(try ids(app.topics), ["a", "new"])
@@ -237,7 +237,7 @@ final class AllMachinesTests: XCTestCase {
         reviewForgetSettled(app)
         app.hide(hetzner)
         await app.until("Hetzner is still shown") { app.store.paletteMachines.count == 1 }
-        XCTAssertEqual(app.palette.rows.map { $0.detail.text }, ["Hetzner", ""])
+        XCTAssertEqual(app.palette.rows.map { $0.machine?.text }, ["Hetzner", nil])
         confirm(app)
         await app.until("no alert") { !app.alerts.isEmpty }
         XCTAssertEqual(app.alerts.count, 1)
@@ -292,7 +292,7 @@ final class AllMachinesTests: XCTestCase {
         XCTAssertEqual(app.palette.breadcrumb, "Remove Worktree")
         XCTAssertEqual(Set(app.palette.rowIDs), ["muxify-worktree-w1", "muxify-worktree-w1-on-Hetzner"])
         let row = try XCTUnwrap(app.palette.rows.first { $0.id == "muxify-worktree-w1-on-Hetzner" })
-        XCTAssertEqual(row.detail.text.hasPrefix("Hetzner"), true, row.detail.text)
+        XCTAssertEqual(row.machine?.text, "Hetzner")
         app.palette.press(row.id)
         XCTAssertEqual(app.palette.breadcrumb, "Hetzner · theirs › Remove Worktree")
         app.palette.accept()

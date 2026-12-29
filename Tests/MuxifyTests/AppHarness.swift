@@ -312,7 +312,7 @@ struct PaletteDriver {
 
     /// The row's text as the list shows it: its title, detail and trailing text.
     func text(of id: String) -> String? {
-        row(id).map { [$0.title.text, $0.detail.text, $0.trailing ?? ""].joined(separator: " ") }
+        row(id).map { [$0.title.text, $0.machine?.text ?? "", $0.detail.text, $0.trailing ?? ""].joined(separator: " ") }
     }
 
     /// Whether the row of a check step shows checked.

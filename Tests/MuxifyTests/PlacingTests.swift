@@ -257,7 +257,7 @@ final class PlacingTests: XCTestCase {
         XCTAssertEqual(target(app), "Local")
         app.palette.type("b")
         let row = try XCTUnwrap(app.palette.rows.first { $0.id == "topic-b-on-Hetzner" }, "\(app.palette.rows.map(\.id))")
-        XCTAssertTrue(row.detail.text.contains("Hetzner"), row.detail.text)
+        XCTAssertEqual(row.machine?.text, "Hetzner")
         XCTAssertEqual(app.store.palette.actions(for: row), [.jumpTo])
         app.palette.press(row.id)
         await app.until("the Location did not go to b") { app.store.activeEnvironment == self.hetzner && app.store.board.activeTopic == .topic("b") }

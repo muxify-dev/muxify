@@ -506,7 +506,7 @@ extension CommandPalette {
             let records = topic.machine == store?.environmentName ? nil : machines.first { $0.environment.name == topic.machine }?.records
             return PickCandidate(id: "forget-settled-" + record.id + idSuffix(of: topic.machine), kind: .settled,
                                  title: records.map { TopicLabels($0).label(of: record) } ?? topicTitle(record),
-                                 fields: hostFields(of: topic.machine, in: machines),
+                                 machine: hostName(of: topic.machine, in: machines),
                                  trailing: record.settledDate.map { SettledAge.label(settled: $0, now: now, calendar: .autoupdatingCurrent) } ?? "",
                                  pick: .available(PaletteItem(ref: .choice(.accept))))
         }

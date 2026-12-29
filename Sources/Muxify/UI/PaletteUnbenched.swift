@@ -66,18 +66,18 @@ extension CommandPalette {
     }
 
     /// A row for an item that a check or order step lists: a card of the App Window's own Environment, or of another
-    /// shown one, which names its Environment in a detail field.
+    /// shown one, which names its Host in the block after its title.
     func itemCandidate(_ item: BoardModel.ListItem, choice: PaletteChoice, prefix: String = "") -> PickCandidate<PaletteItem> {
         switch item {
         case .card(let row):
             var candidate = cardCandidate(row, choice: choice, prefix: prefix)
-            if let name = store?.board.cardEnvironment?.shownName { candidate.fields.insert(.detail(name), at: 0) }
+            candidate.machine = store?.board.cardEnvironment?.shownName
             return candidate
         case .environmentCard(let card):
             let kind: RowKind = if case .session = card.card { .session } else { .topic }
             let idle: String? = switch card.state { case .dormant: "Dormant"; case .empty: "Empty"; case .live: nil }
             return PickCandidate(id: prefix + card.id, kind: kind, title: card.title,
-                                 fields: [.detail(card.environment.shownName ?? card.environment.name)] + (idle.map { [.detail($0)] } ?? []),
+                                 machine: card.environment.shownName, fields: idle.map { [.detail($0)] } ?? [],
                                  trailing: "", mark: card.mark, pick: .available(PaletteItem(ref: .choice(choice))))
         case .benchLine, .noTopicSession:
             preconditionFailure("a check or order step lists cards only")

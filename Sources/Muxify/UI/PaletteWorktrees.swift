@@ -40,7 +40,7 @@ extension CommandPalette {
             guard case .ready(let worktrees) = list.value else { return [] }
             return worktrees.map { worktree in
                 PickCandidate(id: "muxify-worktree-" + worktree.id + idSuffix(of: list.machine), kind: .muxifyWorktree, title: worktree.name,
-                              fields: hostFields(of: list.machine, in: machines) + [.detail(worktree.branch + " · " + worktree.path)],
+                              machine: hostName(of: list.machine, in: machines), fields: [.detail(worktree.branch + " · " + worktree.path)],
                               trailing: worktree.topic.map { worktree.state.rawValue + " · " + $0 } ?? worktree.state.rawValue,
                               pick: .available(PaletteItem(ref: .choice(.muxifyWorktree(OnMachine(machine: list.machine, value: worktree.id))))))
             }

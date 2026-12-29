@@ -50,12 +50,16 @@ final class GoToMachinesTests: XCTestCase {
     func testARowNamesItsHostAndTheNameIsSearchable() {
         let parts = [machine("Local", sessions: [("game", nil)]), machine("M5", sessions: [("game", nil)])]
         let sessions = list(parts).sections[0].rows
-        XCTAssertEqual(sessions.map { $0.detail.text.contains("M5") }, [false, true], "\(sessions.map(\.detail.text))")
-        XCTAssertEqual(rows(parts, query: "game m5"), ["game @ M5"])
+        XCTAssertEqual(sessions.map(\.machine), [nil, .plain("M5")])
+        XCTAssertFalse(sessions.contains { $0.detail.text.contains("M5") }, "the details repeat the name")
+        let found = list(parts, query: "game m5").rows
+        XCTAssertEqual(found.map(\.machine), [Highlighted(text: "M5", marks: [0, 1])])
+        XCTAssertEqual(found.map(\.title.marks), [[0, 1, 2, 3]])
     }
 
     func testOneMachineShowsNoName() {
         let row = list([machine("M5", sessions: [("game", nil)])], target: "M5", active: "M5").rows[0]
+        XCTAssertNil(row.machine)
         XCTAssertFalse(row.detail.text.contains("M5"), row.detail.text)
         XCTAssertEqual(row.id, "session:$0")
     }

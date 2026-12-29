@@ -3,6 +3,8 @@ import Foundation
 public struct SearchField: Equatable {
     public enum Place: Equatable {
         case title
+        /// In its own block after the title: the Host's name.
+        case machine
         /// "topic", "settled", ...; shown in the detail line only when it matched.
         case typeWord
         /// Always in the detail line: a directory in New Topic.
@@ -100,6 +102,8 @@ public struct PickCandidate<Payload: Equatable> {
     public let title: String
     /// A choice that removes what it cannot bring back, such as All time in Clear Browser History: its title is red.
     public var isDestructive = false
+    /// The Host whose row it is, while more than one Environment is shown. The query matches it.
+    public var machine: String? = nil
     public var fields: [SearchField] = []
     /// Plain detail text, never matched: "until Mon 9:00", "4 Windows".
     public var note: String? = nil
@@ -123,7 +127,7 @@ public struct PickCandidate<Payload: Equatable> {
     public var paste: String? = nil
 
     public init(id: String, kind: RowKind, shadowedBy: String? = nil, symbol: String? = nil, title: String, isDestructive: Bool = false,
-                fields: [SearchField] = [], note: String? = nil, trailing: String = "", mark: CardMark? = nil, lastVisit: Date? = nil,
+                machine: String? = nil, fields: [SearchField] = [], note: String? = nil, trailing: String = "", mark: CardMark? = nil, lastVisit: Date? = nil,
                 isCurrent: Bool = false, isPinned: Bool = false, unopened: Bool = false, activity: Int = 0, isSetAside: Bool = false,
                 pick: Pick<Payload>, paste: String? = nil) {
         self.id = id
@@ -132,6 +136,7 @@ public struct PickCandidate<Payload: Equatable> {
         self.symbol = symbol
         self.title = title
         self.isDestructive = isDestructive
+        self.machine = machine
         self.fields = fields
         self.note = note
         self.trailing = trailing
@@ -147,7 +152,9 @@ public struct PickCandidate<Payload: Equatable> {
     }
 
     /// The title first: on an equal score the field listed first takes the word, so a title hit wins.
-    public var searchFields: [SearchField] { [SearchField(text: title, place: .title)] + fields }
+    public var searchFields: [SearchField] {
+        [SearchField(text: title, place: .title)] + (machine.map { [SearchField(text: $0, place: .machine)] } ?? []) + fields
+    }
 
     /// The same row with another payload, for a list that one builder makes for callers with payloads of their own.
     public func mapPayload<Other>(_ transform: (Payload) -> Other) -> PickCandidate<Other> {
@@ -157,7 +164,7 @@ public struct PickCandidate<Payload: Equatable> {
         case .blocked(let reason): mapped = .blocked(reason: reason)
         }
         return PickCandidate<Other>(id: id, kind: kind, shadowedBy: shadowedBy, symbol: symbol, title: title, isDestructive: isDestructive,
-                                    fields: fields, note: note, trailing: trailing, mark: mark, lastVisit: lastVisit, isCurrent: isCurrent,
+                                    machine: machine, fields: fields, note: note, trailing: trailing, mark: mark, lastVisit: lastVisit, isCurrent: isCurrent,
                                     isPinned: isPinned, unopened: unopened, activity: activity, isSetAside: isSetAside, pick: mapped, paste: paste)
     }
 }
@@ -168,19 +175,23 @@ public struct PickRow<Payload: Equatable>: Identifiable, Equatable {
     public let symbol: String?
     public let title: Highlighted
     public var isDestructive = false
+    /// The Host's name, in a block after the title; nil for a row of Local.
+    public let machine: Highlighted?
     public let detail: Highlighted
     public let trailing: String
     public let mark: CardMark?
     public let pick: Pick<Payload>
     public let paste: String?
 
-    public init(id: String, kind: RowKind, symbol: String?, title: Highlighted, isDestructive: Bool = false, detail: Highlighted,
+    public init(id: String, kind: RowKind, symbol: String?, title: Highlighted, isDestructive: Bool = false,
+                machine: Highlighted? = nil, detail: Highlighted,
                 trailing: String, mark: CardMark?, pick: Pick<Payload>, paste: String?) {
         self.id = id
         self.kind = kind
         self.symbol = symbol
         self.title = title
         self.isDestructive = isDestructive
+        self.machine = machine
         self.detail = detail
         self.trailing = trailing
         self.mark = mark
@@ -359,6 +370,7 @@ public enum FuzzyRanker {
     private static func row<Payload>(_ candidate: PickCandidate<Payload>, match: FieldsMatch?) -> PickRow<Payload> {
         PickRow(id: candidate.id, kind: candidate.kind, symbol: candidate.symbol,
                 title: Highlighted(text: candidate.title, marks: match?.positions[0] ?? []), isDestructive: candidate.isDestructive,
+                machine: candidate.machine.map { Highlighted(text: $0, marks: match?.positions[1] ?? []) },
                 detail: detail(candidate.searchFields, note: candidate.note, match: match),
                 trailing: candidate.trailing, mark: candidate.mark,
                 pick: candidate.pick, paste: candidate.paste)

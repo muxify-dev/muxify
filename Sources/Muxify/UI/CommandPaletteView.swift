@@ -296,7 +296,7 @@ struct SpotlightPalette: View {
     }
 
     private func accessibilityLabel(_ row: PickRow<PaletteItem>) -> String {
-        let parts: [String] = [row.mark?.rawValue ?? "", row.title.text, row.detail.text, row.trailing]
+        let parts: [String] = [row.mark?.rawValue ?? "", row.title.text, row.machine?.text ?? "", row.detail.text, row.trailing]
         return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
@@ -312,7 +312,10 @@ struct SpotlightPalette: View {
             if let check { CheckBoxView(isChecked: check) }
             if let item { PaletteIcon(source: .item(item, row.kind), theme: theme) } else { Color.clear.frame(width: fontSize(32), height: fontSize(32)) }
             VStack(alignment: .leading, spacing: 1) {
-                titleLine(row, theme: theme)
+                BlockAfterTitle(size: fontSize) {
+                    titleLine(row, theme: theme)
+                    if let machine = row.machine { MachineBlock(name: machine) }
+                }
                 let detail = row.pick.reason.map(Highlighted.plain) ?? row.detail
                 if !detail.text.isEmpty {
                     Text(detail.attributed).font(fontSize.font(12.5)).foregroundStyle(.secondary).lineLimit(1)
