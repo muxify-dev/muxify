@@ -158,9 +158,9 @@ struct DiagnosticsDay {
         error(String(text.prefix { $0 != ":" }.prefix(120)))
     }
 
-    private mutating func error(_ kind: String, count: Int = 1) {
+    private mutating func error(_ kind: String) {
         if errors[kind] == nil { errorKinds.append(kind) }
-        errors[kind, default: 0] += count
+        errors[kind, default: 0] += 1
     }
 
     /// The idle minutes, or the minutes with input.
