@@ -105,8 +105,7 @@ final class DiagnosticsSummaryTests: XCTestCase {
                symbols none
                frames Board.body 50.0%
 
-        Errors 4 kinds
-          5     system log: error com.apple.foo: bad thing
+        Errors 3 kinds
           2     tmux command failed
           1     report since the last run
           1     config
@@ -210,6 +209,7 @@ final class DiagnosticsSummaryTests: XCTestCase {
             try line(day, "09:01:37", "display link stuck: #1 link 0x3 still animating"),
             try line(day, "09:01:38", "config: unknown key ui.wobble"),
             try minute(day, "09:02:00", cpu: 2, busy: 1, memory: 310, groups: [.tmux: figures(1.5, 22), .commands: figures(3, 40)]),
+            // An older version copied the system's errors: the summary skips them.
             try line(day, "09:02:00", "system log 09:01:58: error com.apple.foo: bad thing (3 times)"),
             try line(day, "09:02:30", "freeze: sampling the process for 3 s to \(freezeSample)"),
             try line(day, "09:02:31", "freeze: main thread busy for 2.200s | app active, window -"),
@@ -218,7 +218,8 @@ final class DiagnosticsSummaryTests: XCTestCase {
             try line(day, "09:02:33", DiagnosticsRecord(.digest, [("sample", freezeSample), ("symbols", "none")]).text),
             try line(day, "09:02:33", DiagnosticsRecord(.digest, [("sample", freezeSample), ("frames", "Board.body:50.0")]).text),
             try minute(day, "09:03:00", cpu: 3, busy: 1.5, memory: 305, groups: [.tmux: figures(2.5, 21)]),
-            try line(day, "09:03:00", "system log 09:02:59: error com.apple.foo: bad thing (2 times)"),
+            try line(day, "09:03:00", "system log 09:02:59: fault com.apple.foo: worse thing"),
+            try line(day, "09:03:00", "system log: 12 more kinds of error left out"),
             try line(day, "09:03:13", "burst: sampling the process for 5 s to \(burstSample)"),
             try line(day, "09:03:18", DiagnosticsRecord(.digest, [("sample", burstSample), ("samples", "5000"), ("busy", "97.8"),
                                                                   ("libraries", "AttributeGraph:58.8,SwiftUI:20.1,Muxify:3.0")]).text),

@@ -600,7 +600,7 @@ The Ghostty config files that control the terminal: its fonts, theme and termina
 _Avoid_: terminal config
 
 **Diagnostics**:
-Muxify's record of its own health on the Local machine: CPU and memory, freezes, Bursts, what the user did and what was moving at the time. It is on unless the Config turns it off.
+Muxify's record of its own health on the Local machine: CPU and memory, freezes, Bursts, what the user did and what was moving at the time. It is off unless the Local Config turns it on.
 _Avoid_: performance log, telemetry, metrics, profiling (when you mean Diagnostics)
 
 **Diagnostics log**:

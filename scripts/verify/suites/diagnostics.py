@@ -12,6 +12,8 @@ import unittest
 from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait, e2e, scaled
 
 CONFIG = 'diagnostics:\n  enabled: %s\nsessions:\n  diagnostics_probe: 1\n'
+# The app logs it to the system log, which has it for `log show`. The Diagnostics log does not copy it.
+SYSTEM_ERROR = 'verify system error'
 CLI = DEBUG_APP/'Contents/Resources/bin/muxify'
 # The input of a run: the driver acts through the accessibility tree, so it makes no key press and no click. macOS gives a
 # scroll to the window under the pointer, also when its app is behind, so the person at the Mac can add scrolls.
@@ -87,10 +89,10 @@ class Diagnostics(unittest.TestCase):
     @e2e('seam:diagnostics')
     def test_writes_each_kind_of_record_to_the_diagnostics_log(self):
         """Each row makes the event that it needs and waits for its own record, so no row depends on another. The
-        freeze row also proves that the display-link probe is off unless the Config turns it on. The minute row is last: the first minute record comes a minute after launch, while the rows before it run. The
-        name sorts this check after test_the_config_turns_it_off_and_on_without_a_restart: each minute the app reads
-        the system log for up to 35 seconds, and a Config that turns Diagnostics off in that time freezes the app
-        until the read ends (reported as an app bug)."""
+        freeze row also proves that the display-link probe is off unless the Config turns it on. The minute row is
+        last: the first minute record comes a minute after launch, while the rows before it run. The system error is
+        logged here, so that it comes before that record."""
+        self.s.act('system_error', text=SYSTEM_ERROR)
         for row in [self.launch_is_logged_in_the_sandbox,
                     self.muxify_message_reaches_the_log,
                     self.burst_is_sampled_and_recorded_and_the_summary_lists_it,
@@ -183,6 +185,9 @@ class Diagnostics(unittest.TestCase):
         self.assertNotEqual('none', fields['bodies'], fields)
         # The Sandbox's server is the app's only Local server, so it is the one the tmux group reads.
         self.assertGreater(float(fields['mem.tmux']), 0, fields)
+        # absence: an app that copies the system log does so in the seconds after a minute record.
+        time.sleep(scaled(10))
+        self.assertNotIn(SYSTEM_ERROR, self.s.log_text(), 'the Diagnostics log holds a copy of a system error')
 
     @e2e('seam:config')
     def test_the_config_turns_it_off_and_on_without_a_restart(self):

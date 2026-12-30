@@ -1,17 +1,13 @@
 import Foundation
 import MuxifyCore
-import OSLog
 
 /// Reads the app's CPU and its process groups' (`ProcessGroupsMeter`) each second, and each minute writes a `minute`
 /// record: the average and peak per-second CPU, the main thread's busy share, memory, each group's figures, threads
-/// and open files, the user's input, the counted SwiftUI bodies that ran (`BodyCount`) and what was moving. Then it copies the errors the system logged for the app.
+/// and open files, the user's input, the counted SwiftUI bodies that ran (`BodyCount`) and what was moving.
 /// Each second also goes to the Burst detector (`BurstDetector`): a Burst is sampled into `burst-<time>.txt`, and
 /// when it ends, or Diagnostics stops or the app quits while it runs, it writes a `burst` record.
 enum ResourceMonitor {
     private static let queue = DispatchQueue(label: "dev.muxify.resource-monitor", qos: .utility)
-    /// The system log read can take 30 s, so it runs apart from `queue`: the seconds keep coming, and a `closeBurst`
-    /// on the main thread, when Diagnostics stops or the app quits, does not wait for it.
-    private static let systemLogQueue = DispatchQueue(label: "dev.muxify.resource-monitor.system-log", qos: .utility)
     private static let minuteLength: TimeInterval = 60
     private static let burstSampleSeconds = 5
     private static var timer: DispatchSourceTimer?
@@ -23,12 +19,10 @@ enum ResourceMonitor {
     private static var counted: [String: Int] = [:]
     private static var minuteBodies = BodyCounts()
     private static var bursts = BurstDetector()
-    /// Read and set on `systemLogQueue` only, from `start()` on.
-    private static var systemLogRead = Date.distantPast
 
     static func start() {
         guard timer == nil else { return }
-        // The first minute counts from now, and the system log from now: not from before diagnostics was off.
+        // The first minute counts from now, not from before diagnostics was off.
         queue.async {
             groups = ProcessGroupsMeter()
             minute = MinuteAggregate(start: reading())
@@ -37,7 +31,6 @@ enum ResourceMonitor {
             minuteBodies = BodyCounts()
             bursts = BurstDetector()
         }
-        systemLogQueue.async { systemLogRead = Date() } // clock: the system log's entries carry real dates.
         // clock: the monitor samples the real process each second, on its own queue, off the main actor.
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(100))
@@ -91,7 +84,6 @@ enum ResourceMonitor {
                                       moving: moving)
             Diagnostics.write(record.record)
         }
-        systemLogQueue.async { copySystemLog() }
     }
 
     /// Feeds the Burst detector. A Burst takes what was moving from the main thread when it starts, and its samples
@@ -116,32 +108,6 @@ enum ResourceMonitor {
         let sources = ProcessGroupSources.current
         return MinuteAggregate.Reading(uptime: uptime, cpu: cpuTime(), mainAwake: FreezeWatch.mainAwake(at: uptime),
                                        groups: groups.read(KernelProcessTable(), webkit: sources.webkit, tmux: sources.tmux))
-    }
-
-    /// The errors and faults the system logged for this process since the last read, each kind once.
-    /// Muxify's own messages come through `Diagnostics.report`: the system log hides their text from the app.
-    private static func copySystemLog() {
-        guard let store = try? OSLogStore(scope: .currentProcessIdentifier),
-              let entries = try? store.getEntries(at: store.position(date: systemLogRead)) else { return }
-        let since = systemLogRead
-        var kinds: [String] = []
-        var seen: [String: (first: Date, count: Int)] = [:]
-        for case let entry as OSLogEntryLog in entries where entry.date > since {
-            systemLogRead = max(systemLogRead, entry.date)
-            guard entry.level == .error || entry.level == .fault, entry.composedMessage != "<private>" else { continue }
-            let source = entry.subsystem.isEmpty ? entry.sender : entry.subsystem
-            let message = entry.composedMessage.replacingOccurrences(of: "\n", with: " ").prefix(500)
-            let kind = "\(entry.level == .fault ? "fault" : "error") \(source): \(message)"
-            if seen[kind] == nil { kinds.append(kind) }
-            seen[kind, default: (entry.date, 0)].count += 1
-        }
-        let clock = DateFormatter()
-        clock.dateFormat = "HH:mm:ss"
-        for kind in kinds.prefix(100) {
-            guard let (first, count) = seen[kind] else { continue }
-            Diagnostics.write("system log \(clock.string(from: first)): \(kind)\(count > 1 ? " (\(count) times)" : "")")
-        }
-        if kinds.count > 100 { Diagnostics.write("system log: \(kinds.count - 100) more kinds of error left out") }
     }
 
     private static func cpuTime() -> TimeInterval {
