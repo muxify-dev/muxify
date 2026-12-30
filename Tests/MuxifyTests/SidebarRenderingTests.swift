@@ -44,9 +44,12 @@ final class SidebarRenderingTests: XCTestCase {
             XCTAssertEqual(host.height, local.height, title)
             XCTAssertEqual(warns.height, local.height, title)
             XCTAssertNotEqual(host.ink, local.ink, "no block: \(title)")
-            // Only a block that is not cut gets wider with ⚠. A cut one has the same size, so its ink can be the same.
-            if title == "Site" { XCTAssertGreaterThan(warns.ink, host.ink, "no ⚠") }
         }
+        // Only a block that is not cut gets wider with ⚠: in a cut one, ⚠ takes the place of letters, and the ink can
+        // shrink. So the name is short enough to fit beside the title on every macOS, whose text widths differ a little.
+        let short = try card("Site", CardEnvironment(name: "Hetzner", isLocal: false))
+        let shortWarns = try card("Site", CardEnvironment(name: "Hetzner", isLocal: false, state: .unreachable))
+        XCTAssertGreaterThan(shortWarns.ink, short.ink, "no ⚠")
     }
 
     /// The age label of a Settled card leaves little room in the narrowest Sidebar. The block then takes one line under
