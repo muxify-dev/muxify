@@ -15,6 +15,11 @@ final class PeekPanelTests: XCTestCase {
         app.store.receiveModifiers(.control)
     }
 
+    /// SwiftUI can take more than one turn of the main queue to update the rail on a busy machine.
+    private func settleUntilThePeekOpens(_ rail: HostedWindow) async {
+        for _ in 0..<20 where rail.window.childWindows?.isEmpty ?? true { await rail.settle() }
+    }
+
     /// After a switch, the next update of the rail waits behind the update of the whole Sidebar. The peek must not.
     func testReleasingTheModifierTakesThePeekOffTheScreenBeforeTheRailUpdates() async throws {
         let app = try AppHarness(self)
@@ -24,7 +29,7 @@ final class PeekPanelTests: XCTestCase {
         defer { rail.close() }
         try await app.show(app.session("base"))
         doubleTapControl(app)
-        await rail.settle()
+        await settleUntilThePeekOpens(rail)
         XCTAssertEqual(rail.window.childWindows?.count, 1, "the held peek is open")
 
         app.store.receiveModifiers([])
@@ -33,7 +38,7 @@ final class PeekPanelTests: XCTestCase {
         XCTAssertEqual(rail.window.childWindows ?? [], [])
 
         doubleTapControl(app)
-        await rail.settle()
+        await settleUntilThePeekOpens(rail)
         XCTAssertEqual(rail.window.childWindows?.count, 1, "the peek opens again")
     }
 
