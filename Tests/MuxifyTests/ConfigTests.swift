@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import XCTest
+import MuxifyTestSupport
 @testable import MuxifyCore
 
 final class ConfigTests: XCTestCase {
@@ -1362,7 +1363,7 @@ final class ConfigTests: XCTestCase {
         ])
     }
 
-    func testTheConfigStoreReloadsWhenAnOverrideOrTheOverrideListChanges() throws {
+    @MainActor func testTheConfigStoreReloadsWhenAnOverrideOrTheOverrideListChanges() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1379,33 +1380,139 @@ final class ConfigTests: XCTestCase {
         try write("override: local.yaml\nui:\n  header_height: 26", to: path)
         let store = ConfigStore(path: path)
         XCTAssertEqual(store.config.overrides, [local])
-        XCTAssertTrue(store.watchedFiles.contains(path))
-        XCTAssertTrue(store.watchedFiles.contains(local), "a missing Override is watched")
-        XCTAssertFalse(store.reloadIfFilesChanged())
+        XCTAssertTrue(store.watched.files.contains(path))
+        XCTAssertTrue(store.watched.files.contains(local), "a missing Override is watched")
+        var reloaded = await store.reloadIfFilesChanged()
+        XCTAssertFalse(reloaded)
 
         try write("ui:\n  header_height: 28", to: local)
-        XCTAssertTrue(store.reloadIfFilesChanged(), "creating an Override reloads")
+        reloaded = await store.reloadIfFilesChanged()
+        XCTAssertTrue(reloaded, "creating an Override reloads")
         XCTAssertEqual(store.config.headerHeight, 28)
-        XCTAssertFalse(store.reloadIfFilesChanged())
+        reloaded = await store.reloadIfFilesChanged()
+        XCTAssertFalse(reloaded)
 
         try write("ui:\n  header_height: 30", to: local)
-        XCTAssertTrue(store.reloadIfFilesChanged(), "editing an Override reloads")
+        reloaded = await store.reloadIfFilesChanged()
+        XCTAssertTrue(reloaded, "editing an Override reloads")
         XCTAssertEqual(store.config.headerHeight, 30)
 
         try FileManager.default.removeItem(atPath: local)
-        XCTAssertTrue(store.reloadIfFilesChanged(), "deleting an Override reloads")
+        reloaded = await store.reloadIfFilesChanged()
+        XCTAssertTrue(reloaded, "deleting an Override reloads")
         XCTAssertEqual(store.config.headerHeight, 26)
 
         try write("override: other.yaml\nui:\n  header_height: 26", to: path)
-        XCTAssertTrue(store.reloadIfFilesChanged(), "changing the override list reloads")
-        XCTAssertTrue(store.watchedFiles.contains(other))
-        XCTAssertFalse(store.watchedFiles.contains(local))
+        reloaded = await store.reloadIfFilesChanged()
+        XCTAssertTrue(reloaded, "changing the override list reloads")
+        XCTAssertTrue(store.watched.files.contains(other))
+        XCTAssertFalse(store.watched.files.contains(local))
         // The reload stamped the old list before it read; the next look settles on the new one.
-        store.reloadIfFilesChanged()
-        XCTAssertFalse(store.reloadIfFilesChanged())
+        await store.reloadIfFilesChanged()
+        reloaded = await store.reloadIfFilesChanged()
+        XCTAssertFalse(reloaded)
         try write("ui:\n  header_height: 32", to: other)
-        XCTAssertTrue(store.reloadIfFilesChanged(), "the next look watches the new list")
+        reloaded = await store.reloadIfFilesChanged()
+        XCTAssertTrue(reloaded, "the next look watches the new list")
         XCTAssertEqual(store.config.headerHeight, 32)
+    }
+
+    /// Each look waits at its first read while the gate is closed, so the gate's reads show how many looks run.
+    @MainActor func testASlowReadHoldsNeitherTheMainThreadNorASecondLook() async throws {
+        let directory = try TestDirectory()
+        let path = directory.url.appendingPathComponent("config.yaml").path
+        try write("ui:\n  header_height: 26", to: path, savedAt: 1)
+        let gate = ReadGate()
+        defer { gate.open() }
+        let clock = VirtualScheduler()
+        let store = ConfigStore(path: path, scheduler: clock, read: gate.read)
+        store.watchFiles()
+
+        gate.close()
+        try write("ui:\n  header_height: 28", to: path, savedAt: 2)
+        clock.advance(by: .seconds(2))
+        await eventually("the look did not read off the main thread") { !gate.readsOffTheMainThread.isEmpty }
+        clock.advance(by: .seconds(10))
+        // The wait runs the main thread's work, and a second look would add a read.
+        let reads = await settled("the reads did not settle") { gate.readsOffTheMainThread }
+        XCTAssertEqual(reads.count, 1, "the timer starts no look while one waits")
+        XCTAssertEqual(store.config.headerHeight, 26)
+
+        gate.open()
+        await eventually("the look did not reload") { store.config.headerHeight == 28 }
+
+        try write("ui:\n  header_height: 30", to: path, savedAt: 3)
+        await eventually("the timer did not look again") {
+            clock.advance(by: .seconds(2))
+            return store.config.headerHeight == 30
+        }
+    }
+
+    @MainActor func testALookThatAReloadOvertakesIsThrownAway() async throws {
+        let directory = try TestDirectory()
+        let path = directory.url.appendingPathComponent("config.yaml").path
+        try write("ui:\n  header_height: 26", to: path, savedAt: 1)
+        let gate = ReadGate()
+        defer { gate.open() }
+        let store = ConfigStore(path: path, read: gate.read)
+
+        gate.close()
+        let look = Task { await store.reloadIfFilesChanged() }
+        await eventually("the look did not start") { !gate.readsOffTheMainThread.isEmpty }
+        try write("ui:\n  header_height: 28", to: path, savedAt: 2)
+        store.reload()
+        XCTAssertEqual(store.config.headerHeight, 28, "a reload applies at once, also while a look waits")
+
+        // The look takes its stamp after the gate opens, so it sees this save, but it is thrown away.
+        try write("ui:\n  header_height: 30", to: path, savedAt: 3)
+        gate.open()
+        var reloaded = await look.value
+        XCTAssertFalse(reloaded)
+        XCTAssertEqual(store.config.headerHeight, 28)
+
+        reloaded = await store.reloadIfFilesChanged()
+        XCTAssertTrue(reloaded, "the next look finds the save")
+        XCTAssertEqual(store.config.headerHeight, 30)
+    }
+
+    private func write(_ text: String, to file: String, savedAt time: TimeInterval) throws {
+        try text.write(toFile: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: time)], ofItemAtPath: file)
+    }
+}
+
+/// A file read that waits while the gate is closed. The main thread's reads never wait, so a look that reads on the
+/// main thread fails its test instead of hanging it.
+private final class ReadGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var isClosed = false
+    private var reads: [String] = []
+
+    /// The paths read off the main thread since the gate last closed.
+    var readsOffTheMainThread: [String] { condition.withLock { reads } }
+
+    func close() {
+        condition.withLock {
+            isClosed = true
+            reads = []
+        }
+    }
+
+    func open() {
+        condition.withLock {
+            isClosed = false
+            condition.broadcast()
+        }
+    }
+
+    @Sendable func read(_ path: String) -> String? {
+        if !Thread.isMainThread {
+            condition.withLock {
+                reads.append(path)
+                while isClosed { condition.wait() }
+            }
+        }
+        return try? String(contentsOfFile: path, encoding: .utf8)
     }
 }
 

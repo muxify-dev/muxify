@@ -150,27 +150,17 @@ struct DiagnosticsDay {
         }
         if let range = text.range(of: ": cannot run sample") { return error(String(text[..<range.upperBound])) }
         if word == "digest" { return error(words.dropLast().joined(separator: " ")) }
-        if text.hasPrefix("system log: "), let count = words.dropFirst(2).first.flatMap(Int.init) {
-            return error("system log: more kinds of error left out", count: count)
-        }
-        if text.hasPrefix("system log "), let colon = text.range(of: ": ") {
-            var kind = String(text[colon.upperBound...])
-            var count = 1
-            if let times = kind.range(of: #" \((\d+) times\)$"#, options: .regularExpression) {
-                count = Int(kind[times].dropFirst(2).prefix { $0.isNumber }) ?? 1
-                kind.removeSubrange(times)
-            }
-            return error("system log: " + kind, count: count)
-        }
+        // Day files of older versions hold copies of the errors that the system logged: they are not Muxify's messages.
+        if text.hasPrefix("system log: ") || text.hasPrefix("system log ") { return }
         if text.hasPrefix("report since the last run: ") { return error("report since the last run") }
         guard !Self.eventWords.contains(word) else { return }
         // Muxify's own message: its kind is the part before its first colon.
         error(String(text.prefix { $0 != ":" }.prefix(120)))
     }
 
-    private mutating func error(_ kind: String, count: Int = 1) {
+    private mutating func error(_ kind: String) {
         if errors[kind] == nil { errorKinds.append(kind) }
-        errors[kind, default: 0] += count
+        errors[kind, default: 0] += 1
     }
 
     /// The idle minutes, or the minutes with input.

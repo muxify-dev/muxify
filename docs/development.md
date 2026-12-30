@@ -196,8 +196,9 @@ The app then writes to `~/Library/Logs/Muxify/`:
   written; each freeze of the main thread over a second; a `minute` record
   each minute, a `burst` record for each Burst and `digest` records for each
   sample, and `git_view` records that time the Git View (below); Muxify's own
-  messages and the errors the system logged for the app; and the app,
-  window, Space, screen and sleep changes.
+  messages; and the app, window, Space, screen and sleep changes. It does
+  not hold the errors that macOS and its frameworks, such as WebKit, log for
+  the app: `log show` has them (below).
 - With [Native Panes](configuration.md#native-panes), Muxify's own messages
   start with `Native Panes: <Environment>:` and tell each start, attach, loss
   and replacement of a Client, each answer that came late, and each failed read
@@ -373,17 +374,20 @@ the day's records, minutes and gaps (each labelled with the sleep, screens
 asleep, `off` or `quit` line nearest it, or `unknown`); CPU p50, p90 and max
 of each process group over idle minutes and minutes with input; the main
 thread's `main.busy`; memory; the 10 worst Bursts by `cpu.avg × length` and
-the freezes, each with its digest; the errors by kind; and a trend line for
-each day file. It needs no running app, and it skips the lines it does not
-know.
+the freezes, each with its digest; Muxify's own messages, failed samples and
+crash reports by kind, as Errors; and a trend line for each day file. It needs
+no running app, and it skips the lines it does not know, and the `system log`
+lines that older versions wrote.
 
 To find the trouble by hand, start with
-`grep -E "freeze|LEAK|stuck|report|system log|limit" ~/Library/Logs/Muxify/muxify-*.log`.
+`grep -E "freeze|LEAK|stuck|report|limit" ~/Library/Logs/Muxify/muxify-*.log`.
 `grep " minute " ~/Library/Logs/Muxify/muxify-*.log` gives the minutes, and
 `grep " burst " ~/Library/Logs/Muxify/muxify-*.log` the Bursts, and
 `grep " digest sample=burst-" ~/Library/Logs/Muxify/muxify-*.log` the digests
 of their samples, and `grep " git_view " ~/Library/Logs/Muxify/muxify-*.log`
 the Git View's times.
+For the errors that the system logged for the app, run
+`log show --last 1h --predicate 'process == "MuxifyApp" AND messageType >= error'`.
 A verify run writes these files into its sandbox's `logs/`, never into yours.
 
 To time the Git View's reads on real repositories, run

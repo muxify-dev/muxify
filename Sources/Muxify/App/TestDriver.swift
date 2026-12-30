@@ -8,7 +8,7 @@ import os
 /// named by MUXIFY_TEST_DRIVER; a timer on the main run loop answers each new
 /// nonce in `result.json`, and names the nonce in `taken` as it starts it. A `dump` with `hold` waits in the app until
 /// the dump changes (`Changed`). Commands: dump, press, set, focus, action, drag, hover, snapshot, responder, copy_selection, scroll, stall,
-/// git_delay, binding, keybind, counts, links, menus, menu, each with the option `reveal` that scrolls the target into view first, and `watch` that reads
+/// system_error, git_delay, binding, keybind, counts, links, menus, menu, each with the option `reveal` that scrolls the target into view first, and `watch` that reads
 /// frames of elements in each drawn frame after it. None of
 /// them activates the app, opens a menu or moves the pointer, so a run never takes focus.
 enum TestDriver {
@@ -703,6 +703,12 @@ enum TestDriver {
         if name == "stall" {
             Thread.sleep(forTimeInterval: command["seconds"] as? Double ?? 1)
             return ["rows": [], "pressed": true]
+        }
+        // Logs `text` as an error to the system log only, `count` times, as WebKit and other system frameworks do in the app.
+        if name == "system_error" {
+            let system = Logger(subsystem: "dev.muxify.test-driver", category: "system_error")
+            for _ in 0..<(command["count"] as? Int ?? 1) { system.error("\(text, privacy: .public)") }
+            return ["rows": [], "pressed": !text.isEmpty]
         }
         // Holds the Local link's Git View read named `text`, such as `history`, back for `seconds` before it runs; 0 lets
         // it run at once again.

@@ -19,19 +19,26 @@ final class ConfigStore {
     var problemsDismissed = false
 
     @ObservationIgnored private var filesStamp = ""
+    /// Counts the reloads, so that a look can tell that one overtook it.
+    @ObservationIgnored private var reloads = 0
+    @ObservationIgnored private var isLooking = false
     @ObservationIgnored private var watcher: Scheduled?
     @ObservationIgnored private let scheduler: any Scheduler
     /// Only the app's own store turns Diagnostics on or off and applies `update`, so a store in a test never starts
     /// either.
     private let appliesAppSettings: Bool
+    /// Reads a Config file or a Ghostty config file. A look calls it off the main thread.
+    private let read: @Sendable (String) -> String?
 
     init(path: String = MuxifyPaths().configFile.path, appliesAppSettings: Bool = false,
-         scheduler: any Scheduler = SystemScheduler.shared) {
+         scheduler: any Scheduler = SystemScheduler.shared,
+         read: @escaping @Sendable (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) }) {
         self.path = path
         self.appliesAppSettings = appliesAppSettings
         self.scheduler = scheduler
+        self.read = read
         load()
-        filesStamp = stampFiles()
+        filesStamp = watched.stamp()
     }
 
     /// Shows a file in this Mac's editor. A test replaces it, so that no editor opens on the user's screen.
@@ -45,20 +52,35 @@ final class ConfigStore {
     @MainActor func start() {
         GhosttyRuntime.shared.start(ghosttyConfigFile: config.ghosttyConfigFile, theme: config.ghosttyTheme,
                                     searchColors: config.findColors.ghosttySettings)
-        watcher = scheduler.every(.seconds(2)) { [weak self] in self?.reloadIfFilesChanged() }
+        watchFiles()
+    }
+
+    /// Starts the watcher, which looks every 2 seconds.
+    @MainActor func watchFiles() {
+        watcher = scheduler.every(.seconds(2)) { [weak self] in
+            Task { await self?.reloadIfFilesChanged() }
+        }
     }
 
     /// One look of the watcher: reloads when a watched file changed since the last read. Returns whether it reloaded.
-    @discardableResult
-    func reloadIfFilesChanged() -> Bool {
-        guard stampFiles() != filesStamp else { return false }
+    /// It reads the files off the main thread, so slow file access does not freeze the app. Only one look runs at a
+    /// time, and a look that a reload overtakes is thrown away: its files may be those of the Config before.
+    @MainActor @discardableResult
+    func reloadIfFilesChanged() async -> Bool {
+        guard !isLooking else { return false }
+        isLooking = true
+        defer { isLooking = false }
+        let watched = watched, reloadsBefore = reloads
+        let stamp = await Task.detached(priority: .utility) { watched.stamp() }.value
+        guard reloads == reloadsBefore, stamp != filesStamp else { return false }
         reload()
         return true
     }
 
     func reload() {
         // Stamped before the files are read, so a save while they are read is a change at the next look.
-        let stamp = stampFiles()
+        let stamp = watched.stamp()
+        reloads += 1
         load()
         problemsDismissed = false
         GhosttyRuntime.shared.reloadConfig(ghosttyConfigFile: config.ghosttyConfigFile, theme: config.ghosttyTheme,
@@ -90,7 +112,7 @@ final class ConfigStore {
     }
 
     private func load() {
-        loaded.update(with: Config.load(path: path, read: Self.readFile))
+        loaded.update(with: Config.load(path: path, read: read))
         // Before the problems, so they reach the diagnostics log too.
         if appliesAppSettings {
             Diagnostics.setEnabled(config.diagnostics.enabled, displayLinks: config.diagnostics.displayLinks)
@@ -105,17 +127,30 @@ final class ConfigStore {
         BrowserHistory.shared.setEnabled(config.browser.history)
     }
 
-    /// Every file the Config or the Ghostty config can come from: the Config, the Config Overrides the
-    /// current Config names and the Ghostty config files, including missing ones. A change to the `override`
-    /// list is a change to the Config, and the look after that reload watches the new list.
-    var watchedFiles: [String] {
-        Set([path] + config.overrides + Self.ghosttyFiles(ghosttyConfigFile: config.ghosttyConfigFile)).sorted()
+    /// The files a look watches, by the current Config. A change to the `override` list is a change to the Config, and
+    /// the look after that reload watches the new list.
+    var watched: WatchedConfigFiles {
+        WatchedConfigFiles(path: path, overrides: config.overrides, ghosttyConfigFile: config.ghosttyConfigFile, read: read)
+    }
+}
+
+/// What a look for changed files needs from the Config, as a value, so that the look can run off the main thread.
+struct WatchedConfigFiles: Sendable {
+    let path: String
+    let overrides: [String]
+    let ghosttyConfigFile: String?
+    let read: @Sendable (String) -> String?
+
+    /// Every file the Config or the Ghostty config can come from: the Config, the Config Overrides it names and the
+    /// Ghostty config files, including missing ones. It reads the Ghostty config files to find those they include.
+    var files: [String] {
+        Set([path] + overrides + ghosttyFiles).sorted()
     }
 
     /// Modification times of every watched file, including missing ones, so creating a file is a change too.
-    private func stampFiles() -> String {
+    func stamp() -> String {
         let fm = FileManager.default
-        return watchedFiles.map { path in
+        return files.map { path in
             let date = (try? fm.attributesOfItem(atPath: path)[.modificationDate]) as? Date
             return "\(path)@\(date?.timeIntervalSince1970 ?? 0)"
         }.joined(separator: "|")
@@ -123,20 +158,16 @@ final class ConfigStore {
 
     /// The files libghostty reads: Ghostty's default files, the file the
     /// Config names, the files those include, and custom themes.
-    private static func ghosttyFiles(ghosttyConfigFile: String?) -> [String] {
+    private var ghosttyFiles: [String] {
         let home = NSHomeDirectory()
         let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? "\(home)/.config"
         let directories = ["\(xdg)/ghostty", "\(home)/Library/Application Support/com.mitchellh.ghostty"]
         let roots = directories.flatMap { ["\($0)/config", "\($0)/config.ghostty"] } + (ghosttyConfigFile.map { [$0] } ?? [])
-        var files = roots.flatMap { ConfigFileSet(root: $0, read: readFile).files }
+        var files = roots.flatMap { ConfigFileSet(root: $0, read: read).files }
         for directory in directories {
             let themes = "\(directory)/themes"
             files += [themes] + ((try? FileManager.default.contentsOfDirectory(atPath: themes)) ?? []).map { "\(themes)/\($0)" }
         }
         return files
-    }
-
-    private static func readFile(_ path: String) -> String? {
-        try? String(contentsOfFile: path, encoding: .utf8)
     }
 }
