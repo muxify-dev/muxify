@@ -24,9 +24,8 @@ struct SidebarCard<Handle: ViewModifier, Header: View, Content: View, CardMenu: 
     /// The card's context menu: on its header, its padding, the gaps between its rows and its footer line.
     @ViewBuilder var menu: () -> CardMenu
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chromeTheme) private var chromeTheme
-    @Environment(\.hoverMark) private var hoverMark
+    /// The card only tells it that the pointer is here. `CardBorder` reads it.
     @Environment(CardPointer.self) private var cardPointer: CardPointer?
     /// The card's frame in the viewport, kept as it was while a drag lifts the card, so the header does not stick to the
     /// top of the viewport when the card is dragged past it.
@@ -36,7 +35,6 @@ struct SidebarCard<Handle: ViewModifier, Header: View, Content: View, CardMenu: 
     /// The card moved while lifted, so the header glides to its new place once the card lands.
     @State private var movedWhileLifted = false
     @State private var headerHeight: CGFloat = 0
-    @State private var turn: Double = 0
 
     /// How far the header moves down to stay at the top of the viewport, or under a block that sticks there, never past
     /// the card's last row.
@@ -75,7 +73,7 @@ struct SidebarCard<Handle: ViewModifier, Header: View, Content: View, CardMenu: 
         }
         .background {
             if isOpen {
-                shape.fill(Color.primary.opacity(0.08)).shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+                cardShape.fill(Color.primary.opacity(0.08)).shadow(color: .black.opacity(0.28), radius: 5, y: 2)
             }
         }
         .overlay(alignment: .leading) {
@@ -87,16 +85,7 @@ struct SidebarCard<Handle: ViewModifier, Header: View, Content: View, CardMenu: 
                     .allowsHitTesting(false)
             }
         }
-        .overlay {
-            Group {
-                if holdsSelection && hover != .elsewhere || !dash.isEmpty {
-                    BalatroBorder(angle: turn, shape: shape, dash: dash)
-                } else {
-                    shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                }
-            }
-            .allowsHitTesting(false)
-        }
+        .overlay { CardBorder(card: identifier, holdsSelection: holdsSelection) }
         .background {
             Color.clear
                 .contentShape(Rectangle())
@@ -113,11 +102,6 @@ struct SidebarCard<Handle: ViewModifier, Header: View, Content: View, CardMenu: 
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card-" + identifier)
         .accessibilityActions { menu() }
-        .onChange(of: holdsSelection) { _, holds in
-            guard holds, !reduceMotion, SwitchPace.animates else { return }
-            turn = -150
-            withAnimation(.timingCurve(0.18, 0.85, 0.25, 1, duration: 0.9)) { turn = 0 }
-        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(viewport ?? "")) } action: { frame in
             guard viewport != nil else { return }
             guard !isLifted else {
@@ -132,12 +116,41 @@ struct SidebarCard<Handle: ViewModifier, Header: View, Content: View, CardMenu: 
             }
         }
     }
+}
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 9, style: .continuous) }
+private let cardShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+
+/// A card's border. It reads the pointer and the rail's mark itself, so a pointer that goes to another card runs only the
+/// borders again, not the cards' bodies.
+private struct CardBorder: View {
+    /// The card's identifier, as `CardPointer` has it.
+    let card: String
+    let holdsSelection: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.hoverMark) private var hoverMark
+    @Environment(CardPointer.self) private var cardPointer: CardPointer?
+    @State private var turn: Double = 0
+
+    var body: some View {
+        Group {
+            if holdsSelection && hover != .elsewhere || !dash.isEmpty {
+                BalatroBorder(angle: turn, shape: cardShape, dash: dash)
+            } else {
+                cardShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            }
+        }
+        .allowsHitTesting(false)
+        .onChange(of: holdsSelection) { _, holds in
+            guard holds, !reduceMotion, SwitchPace.animates else { return }
+            turn = -150
+            withAnimation(.timingCurve(0.18, 0.85, 0.25, 1, duration: 0.9)) { turn = 0 }
+        }
+    }
+
     /// The pointer on a card of this list wins over the mark of a rail cell: the two are never both there.
     private var hover: CardHover {
-        guard let card = cardPointer?.item else { return hoverMark }
-        return card == identifier ? .here : .elsewhere
+        guard let item = cardPointer?.item else { return hoverMark }
+        return item == card ? .here : .elsewhere
     }
 
     /// The Location keeps its solid border under the pointer: the pointer is already where the card would take it.
@@ -155,7 +168,7 @@ enum CardHover: Equatable {
     }
 }
 
-/// The card that the pointer is on, in one Sidebar or peek, by its identifier. Each card draws its border from it, so the
+/// The card that the pointer is on, in one Sidebar or peek, by its identifier. Each card's border reads it, so the
 /// Location knows when the pointer is on another card.
 typealias CardPointer = HoverPointer<String>
 

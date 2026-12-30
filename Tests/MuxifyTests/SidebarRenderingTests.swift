@@ -110,6 +110,65 @@ final class SidebarRenderingTests: XCTestCase {
         XCTAssertFalse(try border(holdsSelection: false, hover: .none).isColoured)
     }
 
+    /// A pointer that goes from card to card, or a mark that goes from rail cell to rail cell, draws the borders again and
+    /// runs no card's body.
+    @MainActor func testAPointerThatMovesBetweenCardsRunsNoCardBodyAndTheBordersFollowIt() throws {
+        let counted = BodyCount.isOn
+        BodyCount.isOn = true
+        defer { BodyCount.isOn = counted }
+        let pointer = CardPointer()
+        let rail = RailMark()
+        let cards = ["location", "a", "b"]
+        let host = NSHostingView(rootView: VStack(spacing: 10) {
+            ForEach(cards, id: \.self) { id in
+                SidebarCard(isOpen: false, holdsSelection: id == "location", mark: nil, identifier: id, handle: EmptyModifier(),
+                            header: { Color.clear.frame(height: 40) }, content: { EmptyView() }, menu: { EmptyView() })
+                    .modifier(MarkedByRail(rail: rail, card: id))
+            }
+        }
+        .environment(pointer)
+        .frame(width: 180).background(Color.white)
+        .environment(\.colorScheme, .light))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil }
+        /// Each card's border: "solid" and "dashes" in the many colours, "plain" in the faint one.
+        func borders() throws -> [String] {
+            window.layoutIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            waitForTheMainQueue()
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            return try cards.indices.map {
+                let border = try topBorder(in: image, of: host, top: $0 * 50)
+                return border.runs > 3 ? "dashes" : border.isColoured ? "solid" : "plain"
+            }
+        }
+        XCTAssertEqual(try borders(), ["solid", "plain", "plain"])
+        XCTAssertGreaterThanOrEqual(BodyCount.counts["SidebarCard", default: 0], cards.count, "the cards were not counted")
+        BodyCount.reset()
+
+        pointer.enter("a")
+        XCTAssertEqual(try borders(), ["plain", "dashes", "plain"])
+        pointer.enter("b")
+        XCTAssertEqual(try borders(), ["plain", "plain", "dashes"])
+        pointer.enter("location")
+        XCTAssertEqual(try borders(), ["solid", "plain", "plain"])
+        pointer.enter("a")
+        XCTAssertEqual(try borders(), ["plain", "dashes", "plain"])
+        pointer.leave()
+        XCTAssertEqual(try borders(), ["solid", "plain", "plain"])
+        XCTAssertEqual(BodyCount.counts["SidebarCard", default: 0], 0, "the pointer ran the cards' bodies")
+
+        rail.card = "b"
+        XCTAssertEqual(try borders(), ["plain", "plain", "dashes"])
+        rail.card = nil
+        XCTAssertEqual(try borders(), ["solid", "plain", "plain"])
+        XCTAssertEqual(BodyCount.counts["SidebarCard", default: 0], 0, "the rail's mark ran the cards' bodies")
+        withExtendedLifetime(window) {}
+    }
+
     /// The runs of border colour along the top edge of a closed card, between its rounded corners, and if any of it
     /// has a hue.
     @MainActor private func border(holdsSelection: Bool, hover: CardHover) throws -> (runs: Int, isColoured: Bool) {
@@ -129,8 +188,15 @@ final class SidebarRenderingTests: XCTestCase {
         waitForTheMainQueue()
         let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: image)
+        withExtendedLifetime(window) {}
+        return try topBorder(in: image, of: host)
+    }
+
+    /// The same of the card whose top edge is `top` points under the top of the image.
+    @MainActor private func topBorder(in image: NSBitmapImageRep, of host: NSView, top: Int = 0) throws -> (runs: Int, isColoured: Bool) {
         // The middle of the 1 pt border, at any backing scale: row 0 at 1x (CI), row 1 at 2x.
-        let row = image.pixelsHigh / Int(host.bounds.height) / 2
+        let scale = image.pixelsHigh / Int(host.bounds.height)
+        let row = top * scale + scale / 2
         var runs = 0
         var inside = false
         var isColoured = false
@@ -142,7 +208,6 @@ final class SidebarRenderingTests: XCTestCase {
             inside = drawn
             if parts.max()! - parts.min()! > 0.15 { isColoured = true }
         }
-        withExtendedLifetime(window) {}
         return (runs, isColoured)
     }
 
@@ -358,5 +423,20 @@ final class SidebarRenderingTests: XCTestCase {
             }
         }
         return (host.bounds.width, host.bounds.height, ink)
+    }
+}
+
+/// The card of the rail cell under the pointer, as the Sidebar peek marks it.
+@MainActor @Observable private final class RailMark {
+    var card: String?
+}
+
+/// Reads the mark outside the list, so its change makes no new card.
+private struct MarkedByRail: ViewModifier {
+    let rail: RailMark
+    let card: String
+
+    func body(content: Content) -> some View {
+        content.environment(\.hoverMark, rail.card.map { $0 == card ? .here : .elsewhere } ?? .none)
     }
 }
