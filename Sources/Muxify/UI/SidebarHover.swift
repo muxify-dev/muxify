@@ -10,45 +10,21 @@ extension View {
     }
 }
 
-/// The card or rail cell that the pointer is on, in one list. It stays while the pointer goes to the next one, so the
-/// Location does not flash its border between two cards.
+/// The card or rail cell that the pointer is on. It changes when the pointer goes to another one or leaves the list, never
+/// at the exit of one, so there is no moment on none between two cards, in which the Location would show its border.
 @MainActor @Observable final class HoverPointer<ID: Hashable> {
-    private enum Region: Equatable {
-        case item(ID), line
-    }
-
-    /// Longer than the time between the exit of one region and the entry of the next, and too short to see.
-    @ObservationIgnored private let grace = Duration.milliseconds(50)
     private(set) var item: ID?
-    @ObservationIgnored private var region: Region?
-    @ObservationIgnored private var pending: Scheduled?
+    /// The list of `item`.
+    @ObservationIgnored private var list: String?
 
-    func pointer(isInside: Bool, item: ID, scheduler: any Scheduler) {
-        if isInside, self.item != item { self.item = item }
-        move(isInside: isInside, region: .item(item), scheduler: scheduler)
+    func enter(_ item: ID, in list: String = "") {
+        self.list = list
+        if self.item != item { self.item = item }
     }
 
-    /// The Bench line is between two cards and is no card: the last card keeps the pointer there.
-    func pointer(isOnLine: Bool, scheduler: any Scheduler) {
-        move(isInside: isOnLine, region: .line, scheduler: scheduler)
-    }
-
-    func clear() {
-        pending?.cancel()
-        region = nil
-        if item != nil { item = nil }
-    }
-
-    /// The exit of one region and the entry of the next come in either order.
-    private func move(isInside: Bool, region: Region, scheduler: any Scheduler) {
-        if isInside {
-            pending?.cancel()
-            self.region = region
-        } else if self.region == region {
-            self.region = nil
-            pending?.cancel()
-            pending = scheduler.after(grace) { [weak self] in self?.clear() }
-        }
+    /// The exit of one list and the entry of a card in another come in either order.
+    func leave(_ list: String = "") {
+        if self.list == list, item != nil { item = nil }
     }
 }
 

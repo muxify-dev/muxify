@@ -30,8 +30,7 @@ struct SidebarRail: View {
     let peekWidth: CGFloat
     @State private var pointer = RailPointer()
     @State private var cells = HoverPointer<QuickSwitchTarget>()
-    @Environment(\.scheduler) private var scheduler
-    private static let cellSpacing: CGFloat = 4
+    fileprivate static let cellSpacing: CGFloat = 4
 
     private var hovered: QuickSwitchTarget? { cells.item }
 
@@ -70,17 +69,16 @@ struct SidebarRail: View {
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                     if let target = item.quickSwitchTarget {
                                         boardCell(item, hint: index + 1, board: board)
-                                            .modifier(CellPosition(target: target, cells: cells, gap: Self.cellSpacing, clearOnExit: true))
+                                            .modifier(CellPosition(target: target, cells: cells))
                                     }
                                 }
                                 let opened = board.openBelowBenchLine
                                 if board.isBenchShown != nil || !opened.isEmpty {
                                     Divider().frame(width: 30).padding(.top, 4)
-                                        .onSidebarHover(gap: Self.cellSpacing) { cells.pointer(isOnLine: $0, scheduler: scheduler) }
                                 }
                                 ForEach(opened, id: \.self) { target in
                                     openedCell(target, board: board)
-                                        .modifier(CellPosition(target: target, cells: cells, gap: Self.cellSpacing, clearOnExit: true))
+                                        .modifier(CellPosition(target: target, cells: cells))
                                 }
                             } else if board.sessionsEnabled {
                                 ForEach(Array(store.sessions.enumerated()), id: \.element.id) { index, session in
@@ -92,11 +90,12 @@ struct SidebarRail: View {
                                         SessionCardMenu(store: store, state: state).body
                                     }
                                     .equatable()
-                                    .modifier(CellPosition(target: .session(session.id), cells: cells, gap: Self.cellSpacing))
+                                    .modifier(CellPosition(target: .session(session.id), cells: cells))
                                 }
                             }
                         }
                     }
+                    .onSidebarHover(gap: Self.cellSpacing) { if !$0, board.mode == .board { cells.leave() } }
                     .padding(.vertical, 4)
                     .frame(maxWidth: .infinity)
                 }
@@ -112,7 +111,7 @@ struct SidebarRail: View {
         .onSidebarHover { pointer.overRail($0, store: store) }
         .onChange(of: store.sidebarPeek) { _, peek in
             if peek == .closed {
-                cells.clear()
+                cells.leave()
                 pointer.panelClosed()
             }
         }
@@ -194,16 +193,10 @@ private struct RailHost: Equatable {
 private struct CellPosition: ViewModifier {
     let target: QuickSwitchTarget
     let cells: HoverPointer<QuickSwitchTarget>
-    /// The space between two cells.
-    let gap: CGFloat
-    var clearOnExit = false
-    @Environment(\.scheduler) private var scheduler
 
     func body(content: Content) -> some View {
         content
-            .onSidebarHover(gap: gap) { inside in
-                if inside || clearOnExit { cells.pointer(isInside: inside, item: target, scheduler: scheduler) }
-            }
+            .onSidebarHover(gap: SidebarRail.cellSpacing) { if $0 { cells.enter(target) } }
             .id(target)
     }
 }
@@ -259,7 +252,8 @@ private struct RailCell<Shown: Equatable, Menu: View>: View, Equatable {
                     if selected { BalatroBorder(angle: 0, shape: shape) }
                     else { shape.strokeBorder(.primary.opacity(0.1)) }
                 }
-                .contentShape(Rectangle())
+                // With half of the gap to the next cell on each side, as its hover has.
+                .contentShape(Rectangle().inset(by: -SidebarRail.cellSpacing / 2))
         }
         .buttonStyle(.plain)
         .accessibilityLabel((hint.map { "\($0) \(title)" } ?? title) + (host?.environment.spoken ?? ""))

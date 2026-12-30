@@ -16,13 +16,13 @@ struct EnvironmentSessionView: View {
 
     var body: some View {
         SidebarCard(isOpen: false, holdsSelection: false, mark: nil, viewport: viewport,
-                    restingOpacity: session.environment.state.isLive ? 1 : 0.55, identifier: session.id) {
+                    restingOpacity: session.environment.state.isLive ? 1 : 0.55, identifier: session.id,
+                    handle: CardHandle(onTap: press)) {
             CardHeader(title: session.name, isOpen: false, mark: nil, hintTarget: .environmentSession(session.id),
                        summary: summary, environment: session.environment) {
                 if session.hasBell { BellMark() }
             }
-            .onTapGesture(perform: press)
-            .takesFirstClick()
+            .modifier(CardHandle(onTap: press))
             .accessibilityAction(.default, press)
             .accessibilityIdentifier(session.id)
         } content: {

@@ -11,6 +11,7 @@ Run from the repo root after `make build`:
 
 import contextlib
 import json
+import re
 import sys
 import time
 import unittest
@@ -391,6 +392,14 @@ class TopicsCardsSidebar(TopicsSidebar):
         s.act('click', 'session-' + sid)
         wait(lambda: self.terminal_window() == second,
              lambda: 'a click on the Session card did not move the Client to its active Window %s: it is on %s'
+             % (second, self.terminal_window()))
+        # The gap over a card belongs to the card: a click 2 points above its header does what a click on it does.
+        s.show(s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}'))
+        header = s.row('session-' + sid)
+        x, _, width, _ = map(float, re.findall(r'-?[\d.]+', header['accessibilityFrame']))
+        s.act('click', at=[x + width / 2, frame(header)[1] + 2])
+        wait(lambda: self.terminal_window() == second,
+             lambda: 'a click in the gap over the Session card did not move the Client to %s: it is on %s'
              % (second, self.terminal_window()))
 
     def probe_session(self, name):

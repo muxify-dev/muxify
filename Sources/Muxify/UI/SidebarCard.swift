@@ -6,7 +6,7 @@ import MuxifyCore
 /// left edge shows the Agent mark of its Agents. The card that holds the selected Window has a many-coloured border,
 /// which turns once when the selection comes to it from another card, so a closed card still shows where the user is.
 /// A right-click anywhere on the card shows its menu, except on a row or a heading with its own menu.
-struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
+struct SidebarCard<Handle: ViewModifier, Header: View, Content: View, CardMenu: View>: View {
     let isOpen: Bool
     let holdsSelection: Bool
     let mark: CardMark?
@@ -16,6 +16,9 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     /// The card's accessibility identifier: `card-` and its header's identifier. The card offers its menu's items as
     /// accessibility actions, so a check reaches the menu of the space around the rows without opening it.
     let identifier: String
+    /// The press of the card's header, and its drag. The space of the card that nothing else takes has it too: around
+    /// the rows, and the half of the gap to the next card on each side.
+    let handle: Handle
     @ViewBuilder var header: () -> Header
     @ViewBuilder var content: () -> Content
     /// The card's context menu: on its header, its padding, the gaps between its rows and its footer line.
@@ -25,7 +28,6 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     @Environment(\.chromeTheme) private var chromeTheme
     @Environment(\.hoverMark) private var hoverMark
     @Environment(CardPointer.self) private var cardPointer: CardPointer?
-    @Environment(\.scheduler) private var scheduler
     /// The card's frame in the viewport, kept as it was while a drag lifts the card, so the header does not stick to the
     /// top of the viewport when the card is dragged past it.
     @State private var frame: CGRect = .zero
@@ -95,9 +97,14 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
             }
             .allowsHitTesting(false)
         }
-        .onSidebarHover(gap: CardSpacing.card) {
-            cardPointer?.pointer(isInside: $0, item: identifier, scheduler: scheduler)
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .modifier(handle)
+                .padding(.vertical, -CardSpacing.card / 2)
+                .accessibilityHidden(true)
         }
+        .onSidebarHover(gap: CardSpacing.card) { if $0 { cardPointer?.enter(identifier, in: viewport ?? "") } }
         // On the whole card, so the space around the rows has it too. A row or heading with its own menu keeps that one.
         .contextMenu { menu() }
         .opacity(restingOpacity)

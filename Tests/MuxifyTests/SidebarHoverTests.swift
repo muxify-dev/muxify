@@ -32,39 +32,22 @@ final class SidebarHoverTests: XCTestCase {
         XCTAssertEqual(changes, [true, false])
     }
 
-    func testTheNextCardTakesThePointerWithNoMomentOnNoCardInEitherOrder() {
-        for exitsFirst in [true, false] {
-            let time = VirtualScheduler()
-            let pointer = CardPointer()
-            pointer.pointer(isInside: true, item: "a", scheduler: time)
-            if exitsFirst {
-                pointer.pointer(isInside: false, item: "a", scheduler: time)
-                XCTAssertEqual(pointer.item, "a")
-            }
-            pointer.pointer(isInside: true, item: "b", scheduler: time)
-            if !exitsFirst { pointer.pointer(isInside: false, item: "a", scheduler: time) }
-            XCTAssertEqual(pointer.item, "b")
-            time.advance(by: .seconds(1))
-            XCTAssertEqual(pointer.item, "b")
-        }
-    }
-
-    func testTheLastCardKeepsThePointerOnTheBenchLineUntilThePointerLeavesTheList() {
-        let time = VirtualScheduler()
+    func testACardKeepsThePointerUntilAnotherCardTakesItOrThePointerLeavesTheList() {
         let pointer = CardPointer()
-        pointer.pointer(isInside: true, item: "a", scheduler: time)
-        pointer.pointer(isInside: false, item: "a", scheduler: time)
-        pointer.pointer(isOnLine: true, scheduler: time)
-        time.advance(by: .seconds(1))
-        XCTAssertEqual(pointer.item, "a")
-        pointer.pointer(isOnLine: false, scheduler: time)
-        time.advance(by: .seconds(1))
+        pointer.enter("a", in: "board")
+        pointer.enter("b", in: "board")
+        XCTAssertEqual(pointer.item, "b")
+        pointer.leave("board")
         XCTAssertNil(pointer.item)
+        pointer.enter("a", in: "board")
+        pointer.enter("settled", in: "group")
+        pointer.leave("board")
+        XCTAssertEqual(pointer.item, "settled", "a late exit of the last list takes the pointer off the next one")
     }
 
     func testTheHoverRegionsOfTwoCardsMeetInTheGapBetweenThem() throws {
         func card(_ id: String) -> some View {
-            SidebarCard(isOpen: false, holdsSelection: false, mark: nil, identifier: id,
+            SidebarCard(isOpen: false, holdsSelection: false, mark: nil, identifier: id, handle: EmptyModifier(),
                         header: { Color.clear.frame(height: 40) }, content: { EmptyView() }, menu: { EmptyView() })
         }
         let host = NSHostingView(rootView: VStack(spacing: CardSpacing.card) { card("a"); card("b") }.frame(width: 180))

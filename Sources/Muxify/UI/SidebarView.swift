@@ -148,6 +148,7 @@ private struct BoardSection: View {
     /// The top of the Board's viewport in the window, where a lifted card's pointer is.
     @State private var viewportTop: CGFloat = 0
     @State private var driver = ScrollDriver()
+    @Environment(CardPointer.self) private var cardPointer: CardPointer?
     @Environment(\.peekTarget) private var peekTarget
     @State private var peekPosition = PeekPosition()
     /// The user scrolled since the peek last aimed at a card: its hover mark is gone.
@@ -216,10 +217,12 @@ private struct BoardSection: View {
                 }
                 if let bench = parts.bench, !bench.isEmpty {
                     Color.clear.frame(height: geometry.tail(afterCardOfHeight: lastBenchHeight)).accessibilityHidden(true)
+                        .onSidebarHover { if $0 { cardPointer?.leave(TopicCard.viewport) } }
                 }
             }
             .coordinateSpace(.named(Self.contentSpace))
             .background { ScrollDriverView(driver: driver) }
+            .onSidebarHover(gap: CardSpacing.card) { if !$0 { cardPointer?.leave(TopicCard.viewport) } }
             .onOverhangingBottomEdge(of: TopicCard.viewport, upTo: EdgePill.height(fontSize)) { scroll.listEnd = $0 }
             // A card above the line that crosses it opens the hidden Bench, so the user sees the cards it can land next to.
             // When it goes back above the line, the Bench hides again. A drop ends the drag in the phase handler below.
@@ -750,7 +753,7 @@ struct TopicCard: View, Equatable {
         BodyCount.tick("TopicCard")
         return SidebarCard(isOpen: topic.isExpanded, holdsSelection: holdsSelection, mark: topic.usesRowMarks ? nil : topic.mark,
                            viewport: list == nil ? Self.groupsViewport : Self.viewport, restingOpacity: restingOpacity,
-                           identifier: topic.id.accessibilityID) {
+                           identifier: topic.id.accessibilityID, handle: handle) {
             header
         } content: {
             if case .settled = topic.kind {
@@ -832,15 +835,19 @@ struct TopicCard: View, Equatable {
                     .accessibilityHidden(true)
             }
         }
-        .modifier(CardHandle(list: list, listID: listID, isEnabled: !store.changingTopic, onTap: press, onDrop: { drop in
-            if let listID { drop.move(listID, in: store) }
-        }))
+        .modifier(handle)
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(topic.id.accessibilityID)
         .accessibilityActions {
             if let list { menu(list).actions } else { groupActions }
         }
         .cardCornerLabel(settledAge)
+    }
+
+    private var handle: CardHandle {
+        CardHandle(drag: list?.drag, id: listID.map { .card($0) }, isEnabled: !store.changingTopic, onTap: press) { drop in
+            if let listID { drop.move(listID, in: store) }
+        }
     }
 
     /// The actions of a card in a group: those of the Settled Topic.
@@ -982,17 +989,17 @@ struct TopicCardMenu: View {
     }
 }
 
-/// The press on a Topic card's header: on the Board a click, or a drag that moves the card; in a group a click.
-private struct CardHandle: ViewModifier {
-    let list: BoardPlace?
-    let listID: BoardCardID?
-    let isEnabled: Bool
+/// The press on a card: on the Board a click, or a drag that moves the card; in another list a click.
+struct CardHandle: ViewModifier {
+    var drag: ListDrag<BoardDragID>? = nil
+    var id: BoardDragID? = nil
+    var isEnabled = true
     let onTap: () -> Void
-    let onDrop: (DropPlacement<BoardDragID>) -> Void
+    var onDrop: (DropPlacement<BoardDragID>) -> Void = { _ in }
 
     func body(content: Content) -> some View {
-        if let list, let listID {
-            content.listDrag(.card(listID), drag: list.drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop)
+        if let drag, let id {
+            content.listDrag(id, drag: drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop)
         } else {
             content.onTapGesture(perform: onTap).takesFirstClick()
         }
@@ -1114,7 +1121,8 @@ private struct BoardSessionCard: View, Equatable {
 
     var body: some View {
         SidebarCard(isOpen: row.isExpanded, holdsSelection: holdsSelection, mark: row.mark, viewport: TopicCard.viewport,
-                    restingOpacity: isDormant || state.environment?.state.isLive == false ? 0.55 : 1, identifier: row.id.accessibilityID) {
+                    restingOpacity: isDormant || state.environment?.state.isLive == false ? 0.55 : 1, identifier: row.id.accessibilityID,
+                    handle: handle) {
             header
         } content: {
             CardList(blocks: row.sessions.compactMap { session in
@@ -1142,14 +1150,16 @@ private struct BoardSessionCard: View, Equatable {
                 BellMark()
             }
         }
-        .listDrag(.card(id), drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
-            drop.move(id, in: store)
-        }
+        .modifier(handle)
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(row.id.accessibilityID)
         .accessibilityActions {
             menu
         }
+    }
+
+    private var handle: CardHandle {
+        CardHandle(drag: drag, id: .card(id), isEnabled: !store.changingTopic, onTap: press) { drop in drop.move(id, in: store) }
     }
 
     private var menu: BoardSessionMenu {
@@ -1226,6 +1236,7 @@ private struct SessionsSection: View {
     /// The cards whose "N more…" the user pressed, by Session ID.
     @State private var showingAllRows: Set<String> = []
 
+    @Environment(CardPointer.self) private var cardPointer: CardPointer?
     @Environment(\.peekTarget) private var peekTarget
     @State private var driver = ScrollDriver()
     @State private var peekPosition = PeekPosition()
@@ -1273,6 +1284,7 @@ private struct SessionsSection: View {
                     }
                     .coordinateSpace(.named("sessions-content"))
                     .background { ScrollDriverView(driver: driver) }
+                    .onSidebarHover(gap: CardSpacing.card) { if !$0 { cardPointer?.leave(Self.viewport) } }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
                     .onChange(of: peekTarget) { _, target in
@@ -1425,7 +1437,7 @@ private struct SessionCard<Row: View>: View, Equatable {
     var body: some View {
         let isOpen = state.isOpen
         SidebarCard(isOpen: isOpen, holdsSelection: state.holdsSelection, mark: state.mark,
-                    viewport: viewport, identifier: identifier) {
+                    viewport: viewport, identifier: identifier, handle: CardHandle(onTap: press)) {
             CardHeader(title: state.formatted.title, isOpen: isOpen, mark: state.mark,
                        hintTarget: .session(session.id),
                        summary: state.formatted.summary, environment: state.environment) {
@@ -1433,8 +1445,7 @@ private struct SessionCard<Row: View>: View, Equatable {
                     BellMark()
                 }
             }
-            .onTapGesture(perform: press)
-            .takesFirstClick()
+            .modifier(CardHandle(onTap: press))
             .accessibilityAction(.default, press)
             .accessibilityIdentifier(identifier)
             .accessibilityActions {

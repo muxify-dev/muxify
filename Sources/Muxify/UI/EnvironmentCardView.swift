@@ -34,15 +34,13 @@ struct EnvironmentCardView: View {
 
     private var view: some View {
         SidebarCard(isOpen: false, holdsSelection: false, mark: card.mark, viewport: TopicCard.viewport,
-                    restingOpacity: idleLabel == nil && card.environment.state.isLive ? 1 : 0.55, identifier: card.id) {
+                    restingOpacity: idleLabel == nil && card.environment.state.isLive ? 1 : 0.55, identifier: card.id, handle: handle) {
             CardHeader(title: card.title, isOpen: false, mark: card.mark, isPinned: card.isPinned,
                        hintTarget: .environmentCard(card.id), notes: (card.isPinned ? ["Pinned"] : []) + (idleLabel.map { [$0] } ?? []), summary: summary, note: card.note,
                        environment: card.environment) {
                 if let idleLabel { Text(idleLabel).font(fontSize.font(10)).foregroundStyle(.secondary) }
             }
-            .listDrag(.environmentCard(card.id), drag: drag, isEnabled: card.isKeyed && !store.changingTopic, onTap: press) { drop in
-                store.drop(.environmentCard(card.id), at: drop)
-            }
+            .modifier(handle)
             .accessibilityAction(.default, press)
             .accessibilityIdentifier(card.id)
         } content: {
@@ -55,6 +53,12 @@ struct EnvironmentCardView: View {
             let steps = store.board.steps(of: card)
             Button("Move Up") { store.moveCard(card, .up) }.disabled(!steps.canMove(.up))
             Button("Move Down") { store.moveCard(card, .down) }.disabled(!steps.canMove(.down))
+        }
+    }
+
+    private var handle: CardHandle {
+        CardHandle(drag: drag, id: .environmentCard(card.id), isEnabled: card.isKeyed && !store.changingTopic, onTap: press) { drop in
+            store.drop(.environmentCard(card.id), at: drop)
         }
     }
 
