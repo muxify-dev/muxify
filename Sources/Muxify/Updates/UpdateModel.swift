@@ -36,7 +36,7 @@ enum UpdateChoice: Equatable {
 
 /// Where the updater checks: `MUXIFY_UPDATE_FEED_URL`, which a verify suite sets in any build, or the Update
 /// Channel's feed under the feed base URL that packaging stamps into a Release's or a Tip Build's Info.plist. Nil
-/// without either: a Debug or `make install` build has no updater
+/// without either: a Debug or `make install-mac` build has no updater
 /// (docs/adr/0078-muxify-updates-itself-with-sparkle-from-feeds-in-a-github-release.md).
 enum UpdateFeed: Equatable, CustomStringConvertible {
     /// `MUXIFY_UPDATE_FEED_URL`, whatever the channel.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packages a Tip Build (`tip`) or a Release (`vX.Y.Z` or `vX.Y.Z-beta.N`) for the updater, locally or in CI.
 # It signs with MUXIFY_RELEASE_IDENTITY from MUXIFY_RELEASE_KEYCHAIN and stamps the feed base URL, the build's
-# Update Channel and the release public key into the packaged copy only, so a Debug or make install build never updates itself.
+# Update Channel and the release public key into the packaged copy only, so a Debug or make install-mac build never updates itself.
 # It never installs or launches the app.
 set -euo pipefail
 
@@ -103,7 +103,7 @@ APP="$STAGE/Muxify.app"
 rm -rf "$DIST" "$STAGE"
 mkdir -p "$DIST" "$STAGE"
 
-# The stamps go into a copy, so the Release product that make install also builds stays without them.
+# The stamps go into a copy, so the Release product that make install-mac also builds stays without them.
 ditto "$BUILT_APP" "$APP"
 plutil -replace MuxifyUpdateFeedBaseURL -string "$FEED_BASE_URL" "$APP/Contents/Info.plist"
 # The channel a Config without update.channel reads, so a Tip Build offers the next Tip Build.

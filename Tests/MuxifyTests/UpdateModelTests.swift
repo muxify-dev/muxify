@@ -305,7 +305,7 @@ import MuxifyTestSupport
     }
 
     func testOnlyABuildWithAFeedHasAnUpdater() {
-        // A plain Debug or make install build: no stamp and no variable.
+        // A plain Debug or make install-mac build: no stamp and no variable.
         XCTAssertNil(UpdateFeed(info: ["CFBundleVersion": "1"], environment: [:]))
         XCTAssertNil(UpdateFeed(info: ["MuxifyUpdateFeedBaseURL": ""], environment: ["MUXIFY_UPDATE_FEED_URL": ""]))
         let base = "https://github.com/muxify-dev/muxify/releases/download/appcast/"

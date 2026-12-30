@@ -52,9 +52,9 @@ including several in the same folder. ⌘↩ creates another with `+2`, `+3`, et
 Requires Apple silicon, macOS 14+, Xcode 26+, Homebrew and `tmux`.
 
 ```sh
-make run       # build and open
-make test      # run tests
-make install   # install a Release build into /Applications
+make run         # build and open
+make test        # run tests
+make install-mac # install a Release build into /Applications
 ```
 
 ## Documentation

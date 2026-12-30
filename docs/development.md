@@ -88,8 +88,8 @@ Requires macOS 14+ on Apple silicon, Xcode 26+, and Homebrew. Running the app
 also requires `tmux`.
 
 ```sh
-make run       # vendor libghostty, generate the Xcode project, build and open
-make install   # install a Release build into /Applications (or INSTALL_DIR)
+make run         # vendor libghostty, generate the Xcode project, build and open
+make install-mac # install a Release build into /Applications (or INSTALL_DIR)
 ```
 
 `make host-cli` builds the `muxify` CLI as static Linux binaries,
@@ -108,18 +108,18 @@ prerelease `cli-latest`, and moves its tag to the commit.
 `make build` and `make run` sign ad-hoc. macOS then sees each build as a new
 app, and you must grant Local Network, Accessibility and Input Monitoring again.
 
-`make install` re-signs the Release build with `scripts/sign-local.sh`. On first
+`make install-mac` re-signs the Release build with `scripts/sign-local.sh`. On first
 use the script creates a self-signed "Muxify Local Signing" certificate in its
 own keychain, `~/Library/Keychains/muxify-local-signing.keychain-db`, and adds
 that keychain to your search list. A random password for that keychain is kept
 in your login keychain. Every installed build then has the same designated
 requirement, and macOS keeps the grants. If the script reports a broken
-keychain, delete it with `security delete-keychain` and run `make install`
+keychain, delete it with `security delete-keychain` and run `make install-mac`
 again; macOS then asks for the grants once more.
 
 To sign every build instead, set `MUXIFY_SIGN_IDENTITY` to a certificate in your
 keychain and `MUXIFY_DEVELOPMENT_TEAM` to its team ID, for example in your shell
-profile. `make install` then uses that certificate and skips the script:
+profile. `make install-mac` then uses that certificate and skips the script:
 
 ```sh
 export MUXIFY_SIGN_IDENTITY="Apple Development"
@@ -453,7 +453,7 @@ The script stamps two keys into the packaged copy's `Info.plist`:
 `SUPublicEDKey` from `scripts/sparkle-public-key.env`. The release secrets
 script fills that file once; while its key is empty, packaging refuses to run.
 It stamps a copy in `build/package/`, so the Release product that
-`make install` also builds stays unstamped: a Debug or `make install` build
+`make install-mac` also builds stays unstamped: a Debug or `make install-mac` build
 never updates itself.
 
 ### The updater
@@ -549,7 +549,7 @@ make release TAG=v0.1.0   # a Release
 To sign a local package with your own certificate, set
 `MUXIFY_RELEASE_IDENTITY="Muxify Local Signing"` and
 `MUXIFY_RELEASE_KEYCHAIN=~/Library/Keychains/muxify-local-signing.keychain-db`
-after `make install` has made it.
+after `make install-mac` has made it.
 
 Packages are written under `build/releases/<tag>/` (`build/releases/tip/` for a
 Tip Build): the ZIP, `SHA256SUMS`, release notes, and `build-info.json`, which

@@ -13,7 +13,7 @@ user_keychains() {
 }
 
 broken() {
-  echo "sign-local.sh: $1. Delete the keychain, then run make install again:" >&2
+  echo "sign-local.sh: $1. Delete the keychain, then run make install-mac again:" >&2
   echo "  security delete-keychain \"$KEYCHAIN\"" >&2
   exit 1
 }
