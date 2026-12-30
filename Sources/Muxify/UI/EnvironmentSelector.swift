@@ -6,7 +6,7 @@ import MuxifyCore
 ///
 /// While more than one Environment is shown, the badge is the status button of ADR 0141: its label names the App
 /// Window's own one and counts the others, and those that are not live. Its menu lists every Environment with its show switch (ADR 0144), the Host state of
-/// each shown one, and Try now.
+/// each shown one, and Try now. Each switch that can be turned is also an accessibility action.
 struct EnvironmentSelector: View {
     let rows: [EnvironmentMenuRow]
     let activeEnvironment: RemoteEnvironment?
@@ -55,6 +55,11 @@ struct EnvironmentSelector: View {
         .widthUpTo(fontSize(200))
         .accessibilityLabel("Environment")
         .accessibilityValue(spoken ?? (activeEnvironment == nil ? "Local" : status))
+        .accessibilityActions {
+            ForEach(rows.filter(\.canToggle)) { row in
+                Button(row.toggleTitle) { onToggle(row.name) }
+            }
+        }
         .help(spoken ?? status)
     }
 }
@@ -72,6 +77,9 @@ struct EnvironmentMenuRow: Identifiable, Equatable {
     var isShown: Bool { state != nil }
     var shownName: String { name ?? CardEnvironment.localName }
     var title: String { shownName + ": " + (state?.words(of: shownName) ?? "Hidden") }
+
+    /// The name of the accessibility action that turns the switch.
+    var toggleTitle: String { (isShown ? "Hide " : "Show ") + shownName }
 
     /// ⚠ for a state that warns, a clock while it connects.
     var icon: String? {

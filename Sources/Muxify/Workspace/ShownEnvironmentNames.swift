@@ -1,10 +1,10 @@
 import Foundation
 import MuxifyCore
 
-/// The Environments that this Mac shows (ADR 0144): the show switches of the Environment menu. Every App Window shows
-/// the same ones, and the Location of each is on one of them. It keeps names, so a Remote Environment that the Config
+/// The Environments that an App Window shows: the show switches of its Environment menu (ADR 0144). Each App Window has
+/// its own, and its Location is on one of them (ADR 0158). It keeps names, so a Remote Environment that the Config
 /// removes is not shown, and one that comes back with its name is shown again.
-struct ShownEnvironmentNames: Equatable {
+struct ShownEnvironmentNames: Codable, Equatable {
     var showsLocal: Bool
     /// The shown Remote Environments, by name.
     var remotes: Set<String>
@@ -31,12 +31,14 @@ struct ShownEnvironmentNames: Equatable {
     private static let localKey = "shownLocalEnvironment"
     private static let remotesKey = "shownRemoteEnvironments"
 
-    /// The switches that `defaults` keeps. Before any switch was turned, only the Environment of the App Window that
+    /// The switches that `defaults` keeps, those of the App Window that was focused last. Before any switch was turned, only the Environment of the App Window that
     /// was focused last is shown, as the one Environment that the app opened at launch: nothing changes until the user
     /// shows another.
     init(defaults: UserDefaults, remembered: String?) {
         if let remotes = defaults.stringArray(forKey: Self.remotesKey) {
-            self.init(showsLocal: defaults.object(forKey: Self.localKey) as? Bool ?? true, remotes: Set(remotes))
+            // `bool(forKey:)` also reads the NO of a launch argument, which is a string.
+            let showsLocal = defaults.object(forKey: Self.localKey) == nil || defaults.bool(forKey: Self.localKey)
+            self.init(showsLocal: showsLocal, remotes: Set(remotes))
         } else {
             self.init(showsLocal: remembered == nil, remotes: Set([remembered].compactMap { $0 }))
         }

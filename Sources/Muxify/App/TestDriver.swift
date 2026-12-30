@@ -99,7 +99,22 @@ enum TestDriver {
             droppedPointerEvents += 1
             return nil
         }
+        keepWindowsFromTheRealPointer()
         NSLog("muxify test driver: virtual pointer on, the real pointer's events are dropped")
+    }
+
+    /// `performDrag` hands the window to the window server, which moves it with the real pointer and sends the app no
+    /// event that the virtual pointer could drop. A mouse the user moves around a made press can then move the App
+    /// Window. So a made press starts no such drag.
+    private static func keepWindowsFromTheRealPointer() {
+        let selector = #selector(NSWindow.performDrag(with:))
+        guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return }
+        typealias Drag = @convention(c) (NSWindow, Selector, NSEvent) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Drag.self)
+        let drag: @convention(block) (NSWindow, NSEvent) -> Void = { window, event in
+            if event.eventNumber != ownEventNumber { original(window, selector, event) }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(drag))
     }
 
     /// The window that a mouse-down of the driver goes to, while AppKit handles it.

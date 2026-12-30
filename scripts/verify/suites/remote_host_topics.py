@@ -122,7 +122,7 @@ exec /bin/sh -c "$command"
     def use(self, mode, beside_local=False):
         """Runs the app on a Host whose muxify is `mode`'s, starting it again when the Host or the launch changed.
         `beside_local` shows the Host beside Local with its show switches (ADR 0144), and the Location stays on Local;
-        else the app opens on the Host, as a launch with no switches kept does."""
+        else the app shows the Host alone. Each launch passes the switches, as the app keeps those of the launch before."""
         if self.mode == (mode, beside_local) and self.s.pid is not None:
             return
         if self.host_bin.is_symlink():
@@ -130,7 +130,8 @@ exec /bin/sh -c "$command"
         self.host_bin.symlink_to(self.bins[mode])
         # An empty remembered Environment opens the first App Window on Local: a launch before kept Fixture.
         shown = (('-shownLocalEnvironment', 'YES', '-shownRemoteEnvironments', '(Fixture)', '-selectedEnvironment', '')
-                 if beside_local else ('-selectedEnvironment', 'Fixture'))
+                 if beside_local else
+                 ('-shownLocalEnvironment', 'NO', '-shownRemoteEnvironments', '(Fixture)', '-selectedEnvironment', 'Fixture'))
         args = shown + ('-sidebarVisible', 'YES', '-sessionsVisible', 'YES')
         if self.s.pid is None:
             self.s.launch(args=args)

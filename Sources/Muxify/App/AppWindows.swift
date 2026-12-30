@@ -15,9 +15,16 @@ final class AppWindows {
     @ObservationIgnored private let visitStore: VisitStore
     /// What the Git Views of each Environment last read, shared by every App Window's (ADR 0122).
     @ObservationIgnored private let gitReads = GitReadCaches()
+    /// Makes the links of the App Window with this id: each has links of its own.
+    @ObservationIgnored private let makeLinks: @MainActor (UUID) -> AppWindowLinks
+    /// Where the Terminals of every App Window come from.
+    @ObservationIgnored private let terminals: Terminals
     @ObservationIgnored private let initialEnvironmentName: String?
-    /// The Environment menu's show switches, which every App Window shares and this Mac keeps (ADR 0144).
-    @ObservationIgnored private var shown: ShownEnvironmentNames
+    /// The show switches that this Mac kept at launch. An App Window whose restore state has none takes these, whatever
+    /// App Window took focus before it (ADR 0158).
+    @ObservationIgnored private let shownAtLaunch: ShownEnvironmentNames
+    /// The show switches that this Mac keeps: those of the App Window that was focused last.
+    @ObservationIgnored private var keptShown: ShownEnvironmentNames
     private(set) var focusedID: UUID?
     /// Opens the App Window of a request in a window controller of its own. A test replaces it to see what would open.
     @ObservationIgnored lazy var openWindow: (AppWindowRequest) -> Void = { [weak self] in self?.makeWindow(for: $0) }
@@ -43,16 +50,21 @@ final class AppWindows {
         return (first.map { [$0] } ?? []) + stores.values.filter { $0 !== first && $0.activeEnvironment == nil }
     }
 
-    init(configStore: ConfigStore, defaults: UserDefaults = .standard, visitStore: VisitStore) {
+    /// A test that hosts App Windows passes `terminals` and `links` that answer fakes.
+    init(configStore: ConfigStore, defaults: UserDefaults = .standard, visitStore: VisitStore, terminals: Terminals = .ghostty,
+         links: @escaping @MainActor (UUID) -> AppWindowLinks = { _ in .app() }) {
         self.configStore = configStore
         self.defaults = defaults
         self.visitStore = visitStore
+        self.terminals = terminals
+        makeLinks = links
         settings = SettingsModel(configStore: configStore)
         permissions = PermissionsModel(defaults: defaults)
         let remembered = defaults.string(forKey: "selectedEnvironment")
         let name = configStore.config.remoteEnvironments.first { $0.name == remembered }?.name
         initialEnvironmentName = name
-        shown = ShownEnvironmentNames(defaults: defaults, remembered: name)
+        shownAtLaunch = ShownEnvironmentNames(defaults: defaults, remembered: name)
+        keptShown = shownAtLaunch
         permissions.showWindow = { [weak self] in self?.permissionsWindow.showWindow(nil) }
         Diagnostics.moving = { [weak self] in self?.movingState() ?? MovingState() }
     }
@@ -75,10 +87,11 @@ final class AppWindows {
         for tokens in observers.values { tokens.forEach(NotificationCenter.default.removeObserver) }
     }
 
-    /// The App Window that launch opens, on the Environment that was focused last, when AppKit restored none.
+    /// The App Window that launch opens when AppKit restored none: with the switches that this Mac keeps, on the
+    /// Environment that was focused last while it is shown, else on the first shown one.
     func openFirstWindow() {
         guard catalog.requests.isEmpty else { return }
-        openWindow(catalog.openEnvironment(named: initialEnvironmentName))
+        openWindow(newRequest(showing: shownAtLaunch, on: initialEnvironmentName))
     }
 
     /// Starts the checks of the Session Helper's grants, after the first App Window. A verify run checks nothing by
@@ -122,17 +135,17 @@ final class AppWindows {
 
     func store(for request: AppWindowRequest) -> WorkspaceStore {
         if let store = stores[request.id] { return store }
-        let shownEnvironments = environmentsToShow
-        let requested = configStore.config.remoteEnvironments.first { $0.name == request.environmentName }
-        // The Location is always on a shown Environment.
-        let environment = shownEnvironments.contains(requested) ? requested : shownEnvironments[0]
+        // Restore state from before each App Window had its own switches has none.
+        let shown = request.shown ?? shownAtLaunch
+        let environment = location(on: request.environmentName, showing: shown)
         let store = WorkspaceStore(configStore: configStore, environment: environment, defaults: defaults, visitStore: visitStore,
-                                   gitReads: gitReads, links: .app())
+                                   gitReads: gitReads, terminals: terminals, links: makeLinks(request.id))
         stores[request.id] = store
         catalog.register(request)
         catalog.updateEnvironment(request.id, name: environment?.name)
-        store.showEnvironments(shownEnvironments)
-        store.onToggleShown = { [weak self] name in self?.toggleShown(name) }
+        catalog.updateShown(request.id, shown)
+        store.showEnvironments(environments(of: shown))
+        store.onToggleShown = { [weak self] name in self?.toggleShown(name, in: request.id) }
         store.onNewAppWindow = { [weak self] in self?.newWindow() }
         store.onOpenSettings = { [weak self] in self?.showSettings() }
         store.onOpenPermissions = { [weak self] in self?.showPermissions() }
@@ -160,42 +173,64 @@ final class AppWindows {
         for store in stores.values { store.reloadEnvironmentConfig() }
     }
 
-    /// A new App Window, on Local while Local is shown, else on the first shown Environment.
+    /// A new App Window with a copy of the focused one's switches, on Local while they show Local, else on their first
+    /// shown Environment.
     func newWindow() {
         guard !isQuitting else { return }
-        openWindow(catalog.newLocalWindow())
+        openWindow(newRequest(showing: shownToCopy, on: nil))
     }
 
-    /// The shown Environments that the Config has, nil for Local, in the Environment menu's order.
-    private var environmentsToShow: [RemoteEnvironment?] {
+    /// The switches that a new App Window starts with: the focused one's, else those that this Mac keeps.
+    private var shownToCopy: ShownEnvironmentNames { focusedID.flatMap(shownNames) ?? keptShown }
+
+    /// The show switches of the App Window `id`; nil after it closed.
+    func shownNames(in id: UUID) -> ShownEnvironmentNames? { catalog.request(id)?.shown }
+
+    private func newRequest(showing shown: ShownEnvironmentNames, on name: String?) -> AppWindowRequest {
+        let request = AppWindowRequest(environmentName: location(on: name, showing: shown)?.name, shown: shown)
+        catalog.register(request)
+        return request
+    }
+
+    /// The Environment that an App Window with the switches `shown` opens on: the one called `name`, nil for Local, while
+    /// it is shown, else the first shown one. The Location is always on a shown Environment.
+    private func location(on name: String?, showing shown: ShownEnvironmentNames) -> RemoteEnvironment? {
+        let environments = environments(of: shown)
+        return environments[environments.firstIndex { $0?.name == name } ?? 0]
+    }
+
+    /// The Environments of `shown` that the Config has, nil for Local, in the Environment menu's order.
+    private func environments(of shown: ShownEnvironmentNames) -> [RemoteEnvironment?] {
         shown.environments(in: configStore.config.remoteEnvironments)
     }
 
-    /// Turns the show switch of the Environment `name`, nil for Local, in every App Window, and keeps it for the next
-    /// launch. The last shown Environment stays shown.
-    func toggleShown(_ name: String?) {
-        guard !isQuitting, let next = shown.toggling(name, in: configStore.config.remoteEnvironments) else { return }
-        shown = next
-        next.save(to: defaults)
-        showEnvironments()
+    /// Turns the show switch of the Environment `name`, nil for Local, in the App Window `id` only. Its last shown
+    /// Environment stays shown.
+    private func toggleShown(_ name: String?, in id: UUID) {
+        guard !isQuitting, let next = shownNames(in: id)?.toggling(name, in: configStore.config.remoteEnvironments) else { return }
+        catalog.updateShown(id, next)
+        stores[id]?.showEnvironments(environments(of: next))
+        // The window's view calls this only when the Active Environment moves.
+        updateEnvironment(for: id)
     }
 
-    /// Gives every App Window the shown Environments again: after a switch, and after the Config's Remote Environments
-    /// changed.
+    /// Gives every App Window its own shown Environments again, after the Config's Remote Environments changed.
     func showEnvironments() {
-        let environments = environmentsToShow
-        for store in stores.values { store.showEnvironments(environments) }
+        for (id, store) in stores {
+            if let shown = shownNames(in: id) { store.showEnvironments(environments(of: shown)) }
+        }
     }
 
     /// Unqualified tmux IDs/session names in macOS URLs belong to Local, not
     /// a remote server with possibly identical IDs. Deliver once per process.
-    /// A hidden Local is shown first: the URL acts on it.
+    /// A store acts in its Location's Environment, so the URL goes to an App Window whose Location is on Local, else to a
+    /// new one there. It turns no switch: the new one has the focused one's switches while they show Local, else only Local.
     func handle(_ url: URL) {
         guard !isQuitting, url.scheme == "muxify" else { return }
         if url.host == "toggle-browser" { focusedStore?.handle(url); return }
         guard ["select", "open", "topic"].contains(url.host ?? "") else { return }
-        if !shown.showsLocal { toggleShown(nil) }
-        let request = catalog.openEnvironment(named: nil)
+        let request = catalog.window(forEnvironment: nil)
+            ?? newRequest(showing: shownToCopy.showsLocal ? shownToCopy : ShownEnvironmentNames(showsLocal: true, remotes: []), on: nil)
         store(for: request).handle(url)
         if let window = nativeWindows[request.id] {
             if window.isMiniaturized { window.deminiaturize(nil) }
@@ -239,11 +274,12 @@ final class AppWindows {
         if window.isKeyWindow || focusedID == nil { focus(id) }
     }
 
+    /// Keeps what the App Window `id` shows now, after its Active Environment or its switches changed.
     func updateEnvironment(for id: UUID) {
         guard let store = stores[id] else { return }
         catalog.updateEnvironment(id, name: store.activeEnvironment?.name)
         nativeWindows[id]?.invalidateRestorableState()
-        if focusedID == id { remember(store.activeEnvironment?.name) }
+        if focusedID == id { remember(store, id) }
         updateOpenConsumers()
     }
 
@@ -254,7 +290,7 @@ final class AppWindows {
         // Only the key App Window writes the Colour Reports; it writes them again as it becomes key (ADR 0098).
         for (other, each) in stores where other != id { each.setWritesColourReports(false) }
         store.setWritesColourReports(true)
-        remember(store.activeEnvironment?.name)
+        remember(store, id)
         updateOpenConsumers()
     }
 
@@ -277,9 +313,13 @@ final class AppWindows {
         focus(id)
     }
 
-    private func remember(_ name: String?) {
-        if let name { defaults.set(name, forKey: "selectedEnvironment") }
+    /// Keeps the Active Environment and the switches of the focused App Window for the next launch.
+    private func remember(_ store: WorkspaceStore, _ id: UUID) {
+        if let name = store.activeEnvironment?.name { defaults.set(name, forKey: "selectedEnvironment") }
         else { defaults.removeObject(forKey: "selectedEnvironment") }
+        guard let shown = shownNames(in: id) else { return }
+        keptShown = shown
+        shown.save(to: defaults)
     }
 
     private func close(_ id: UUID) {

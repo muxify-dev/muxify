@@ -4,7 +4,8 @@ import XCTest
 final class AppWindowCatalogTests: XCTestCase {
     func testRegistrationIsIdempotentAndUnknownFocusIsIgnored() {
         var catalog = AppWindowCatalog()
-        let local = catalog.newLocalWindow()
+        let local = AppWindowRequest()
+        catalog.register(local)
         catalog.register(local)
         catalog.focus(local.id)
         catalog.focus(UUID())
@@ -13,10 +14,11 @@ final class AppWindowCatalogTests: XCTestCase {
     }
 
     func testSceneRequestRoundTripsAndHashesOnlyItsStableIdentity() throws {
-        let request = AppWindowRequest(environmentName: "Home")
+        let request = AppWindowRequest(environmentName: "Home", shown: ShownEnvironmentNames(showsLocal: false, remotes: ["Home"]))
         let restored = try JSONDecoder().decode(AppWindowRequest.self, from: JSONEncoder().encode(request))
         XCTAssertEqual(restored.id, request.id)
         XCTAssertEqual(restored.environmentName, request.environmentName)
+        XCTAssertEqual(restored.shown, request.shown)
         XCTAssertEqual(Set([request, AppWindowRequest(id: request.id)]).count, 1)
     }
 }
