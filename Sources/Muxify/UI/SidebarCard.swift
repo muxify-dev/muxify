@@ -6,7 +6,7 @@ import MuxifyCore
 /// left edge shows the Agent mark of its Agents. The card that holds the selected Window has a many-coloured border,
 /// which turns once when the selection comes to it from another card, so a closed card still shows where the user is.
 /// A right-click anywhere on the card shows its menu, except on a row or a heading with its own menu.
-struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
+struct SidebarCard<Handle: ViewModifier, Header: View, Content: View, CardMenu: View>: View {
     let isOpen: Bool
     let holdsSelection: Bool
     let mark: CardMark?
@@ -16,6 +16,9 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     /// The card's accessibility identifier: `card-` and its header's identifier. The card offers its menu's items as
     /// accessibility actions, so a check reaches the menu of the space around the rows without opening it.
     let identifier: String
+    /// The press of the card's header, and its drag. The space of the card that nothing else takes has it too: around
+    /// the rows, and the half of the gap to the next card on each side.
+    let handle: Handle
     @ViewBuilder var header: () -> Header
     @ViewBuilder var content: () -> Content
     /// The card's context menu: on its header, its padding, the gaps between its rows and its footer line.
@@ -94,7 +97,14 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
             }
             .allowsHitTesting(false)
         }
-        .onSidebarHover { cardPointer?.pointer(isInside: $0, card: identifier) }
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .modifier(handle)
+                .padding(.vertical, -CardSpacing.card / 2)
+                .accessibilityHidden(true)
+        }
+        .onSidebarHover(gap: CardSpacing.card) { if $0 { cardPointer?.enter(identifier, in: viewport ?? "") } }
         // On the whole card, so the space around the rows has it too. A row or heading with its own menu keeps that one.
         .contextMenu { menu() }
         .opacity(restingOpacity)
@@ -126,7 +136,7 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 9, style: .continuous) }
     /// The pointer on a card of this list wins over the mark of a rail cell: the two are never both there.
     private var hover: CardHover {
-        guard let card = cardPointer?.card else { return hoverMark }
+        guard let card = cardPointer?.item else { return hoverMark }
         return card == identifier ? .here : .elsewhere
     }
 
@@ -145,16 +155,9 @@ enum CardHover: Equatable {
     }
 }
 
-/// The card that the pointer is on, in one Sidebar or peek. Each card draws its border from it, so the Location knows
-/// when the pointer is on another card.
-@MainActor @Observable final class CardPointer {
-    private(set) var card: String?
-
-    /// The exit of one card and the entry of the next come in either order.
-    func pointer(isInside: Bool, card: String) {
-        if isInside { self.card = card } else if self.card == card { self.card = nil }
-    }
-}
+/// The card that the pointer is on, in one Sidebar or peek, by its identifier. Each card draws its border from it, so the
+/// Location knows when the pointer is on another card.
+typealias CardPointer = HoverPointer<String>
 
 /// The border of the card that the pointer is on, or whose rail cell it is on, when it is not the Location: the many
 /// colours of the Location's border, in the dash of a drop slot.
@@ -405,8 +408,9 @@ struct CardBlock: Identifiable {
     let items: [BoardModel.SessionChildren.Item]
 }
 
-/// The room between the rows of an open card.
+/// The room between the cards of a list, and between the rows of an open card.
 enum CardSpacing {
+    static let card: CGFloat = 6
     static let row: CGFloat = 1
 }
 

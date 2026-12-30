@@ -43,7 +43,7 @@ final class SidebarPagerTests: XCTestCase {
                         HintProbe(id: id, seen: seen)
                         ForEach(0..<3) { number in Card(name: "\(id) \(number)", seen: seen) }
                         // A real Sidebar card with a Hint, which reads the Hints that change with the mode.
-                        SidebarCard(isOpen: false, holdsSelection: false, mark: nil, identifier: id + "-card") {
+                        SidebarCard(isOpen: false, holdsSelection: false, mark: nil, identifier: id + "-card", handle: EmptyModifier()) {
                             CardHeader(title: id, isOpen: false, mark: nil, isPinned: true, hintTarget: Pager.hintTarget(id),
                                        summary: "") { EmptyView() }
                         } content: {

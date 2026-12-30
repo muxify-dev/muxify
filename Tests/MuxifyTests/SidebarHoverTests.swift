@@ -31,4 +31,38 @@ final class SidebarHoverTests: XCTestCase {
         region.mouseExited(with: try crossing(.mouseExited))
         XCTAssertEqual(changes, [true, false])
     }
+
+    func testACardKeepsThePointerUntilAnotherCardTakesItOrThePointerLeavesTheList() {
+        let pointer = CardPointer()
+        pointer.enter("a", in: "board")
+        pointer.enter("b", in: "board")
+        XCTAssertEqual(pointer.item, "b")
+        pointer.leave("board")
+        XCTAssertNil(pointer.item)
+        pointer.enter("a", in: "board")
+        pointer.enter("settled", in: "group")
+        pointer.leave("board")
+        XCTAssertEqual(pointer.item, "settled", "a late exit of the last list takes the pointer off the next one")
+    }
+
+    func testTheHoverRegionsOfTwoCardsMeetInTheGapBetweenThem() throws {
+        func card(_ id: String) -> some View {
+            SidebarCard(isOpen: false, holdsSelection: false, mark: nil, identifier: id, handle: EmptyModifier(),
+                        header: { Color.clear.frame(height: 40) }, content: { EmptyView() }, menu: { EmptyView() })
+        }
+        let host = NSHostingView(rootView: VStack(spacing: CardSpacing.card) { card("a"); card("b") }.frame(width: 180))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        func regions(in view: NSView) -> [NSView] {
+            (view is SidebarHoverView ? [view] : []) + view.subviews.flatMap(regions)
+        }
+        // The visible part, which the tracking area follows: a clip by an ancestor would open the gap again.
+        let frames = regions(in: host).map { $0.convert($0.visibleRect, to: nil) }.sorted { $0.minY < $1.minY }
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertEqual(try XCTUnwrap(frames.first).maxY, try XCTUnwrap(frames.last).minY, accuracy: 0.01)
+    }
 }

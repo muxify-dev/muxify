@@ -3,8 +3,28 @@ import SwiftUI
 
 extension View {
     /// AppKit tracks the visible part of each region, even in a background App Window.
-    func onSidebarHover(_ change: @escaping (Bool) -> Void) -> some View {
-        background { SidebarHover(change: change).accessibilityHidden(true) }
+    /// `gap` is the space between this view and the next in its list: the region takes half of it on each side, so the
+    /// regions of the list meet and the pointer is always on one of them.
+    func onSidebarHover(gap: CGFloat = 0, _ change: @escaping (Bool) -> Void) -> some View {
+        background { SidebarHover(change: change).padding(.vertical, -gap / 2).accessibilityHidden(true) }
+    }
+}
+
+/// The card or rail cell that the pointer is on. It changes when the pointer goes to another one or leaves the list, never
+/// at the exit of one, so there is no moment on none between two cards, in which the Location would show its border.
+@MainActor @Observable final class HoverPointer<ID: Hashable> {
+    private(set) var item: ID?
+    /// The list of `item`.
+    @ObservationIgnored private var list: String?
+
+    func enter(_ item: ID, in list: String = "") {
+        self.list = list
+        if self.item != item { self.item = item }
+    }
+
+    /// The exit of one list and the entry of a card in another come in either order.
+    func leave(_ list: String = "") {
+        if self.list == list, item != nil { item = nil }
     }
 }
 

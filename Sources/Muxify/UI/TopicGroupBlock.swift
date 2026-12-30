@@ -11,6 +11,7 @@ struct TopicGroupBlock: View {
     /// The most height the open group's cards take before they scroll.
     let cardsLimit: CGFloat
     @State private var cardsHeight: CGFloat = 0
+    @Environment(CardPointer.self) private var cardPointer: CardPointer?
     @Environment(\.interfaceFontSize) private var fontSize
     private static let forgetSettled = PaletteCommand.forgetSettledOlderThan.rawValue
 
@@ -42,9 +43,9 @@ struct TopicGroupBlock: View {
     }
 
     private var cards: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: CardSpacing.card) {
             TimelineView(EachMidnight()) { context in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: CardSpacing.card) {
                     ForEach(group.topics) { topic in
                         TopicCard(store: store,
                                   state: store.topicCardState(topic, titles: model.titles, holdsSelection: topic.id == model.activeTopic,
@@ -61,6 +62,7 @@ struct TopicGroupBlock: View {
                     .accessibilityIdentifier("settled-show-more")
             }
         }
+        .onSidebarHover(gap: CardSpacing.card) { if !$0 { cardPointer?.leave(TopicCard.groupsViewport) } }
         .padding(6)
     }
 }

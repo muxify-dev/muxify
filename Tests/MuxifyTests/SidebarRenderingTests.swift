@@ -114,7 +114,7 @@ final class SidebarRenderingTests: XCTestCase {
     /// has a hue.
     @MainActor private func border(holdsSelection: Bool, hover: CardHover) throws -> (runs: Int, isColoured: Bool) {
         _ = NSApplication.shared
-        let card = SidebarCard(isOpen: false, holdsSelection: holdsSelection, mark: nil, identifier: "dash",
+        let card = SidebarCard(isOpen: false, holdsSelection: holdsSelection, mark: nil, identifier: "dash", handle: EmptyModifier(),
                                header: { Color.clear.frame(height: 40) }, content: { EmptyView() }, menu: { EmptyView() })
             .environment(\.hoverMark, hover)
             .frame(width: 180).background(Color.white)

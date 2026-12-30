@@ -59,6 +59,9 @@ final class AppHarness {
                                links: AppWindowLinks { [link] environment in environment.flatMap { servers.links[$0.name] } ?? servers.local ?? link })
         configStore.showInEditor = { [unowned self] url in editedFiles.append(url.path) }
         store.start()
+        // `start()` turns on the key monitor, which reads when the user last pressed a key on this Mac. A test sees only
+        // the keys it sends, so typing during a run does not spoil a double tap.
+        store.systemKeyDownAge = { nil }
         // ConfigStore turns the app's one Browser History on and off; this one follows the Config the same way.
         history.setEnabled(store.config.browser.history)
         store.showAlert = { [unowned self] title, text in alerts.append(title + ": " + text) }
