@@ -31,4 +31,55 @@ final class SidebarHoverTests: XCTestCase {
         region.mouseExited(with: try crossing(.mouseExited))
         XCTAssertEqual(changes, [true, false])
     }
+
+    func testTheNextCardTakesThePointerWithNoMomentOnNoCardInEitherOrder() {
+        for exitsFirst in [true, false] {
+            let time = VirtualScheduler()
+            let pointer = CardPointer()
+            pointer.pointer(isInside: true, item: "a", scheduler: time)
+            if exitsFirst {
+                pointer.pointer(isInside: false, item: "a", scheduler: time)
+                XCTAssertEqual(pointer.item, "a")
+            }
+            pointer.pointer(isInside: true, item: "b", scheduler: time)
+            if !exitsFirst { pointer.pointer(isInside: false, item: "a", scheduler: time) }
+            XCTAssertEqual(pointer.item, "b")
+            time.advance(by: .seconds(1))
+            XCTAssertEqual(pointer.item, "b")
+        }
+    }
+
+    func testTheLastCardKeepsThePointerOnTheBenchLineUntilThePointerLeavesTheList() {
+        let time = VirtualScheduler()
+        let pointer = CardPointer()
+        pointer.pointer(isInside: true, item: "a", scheduler: time)
+        pointer.pointer(isInside: false, item: "a", scheduler: time)
+        pointer.pointer(isOnLine: true, scheduler: time)
+        time.advance(by: .seconds(1))
+        XCTAssertEqual(pointer.item, "a")
+        pointer.pointer(isOnLine: false, scheduler: time)
+        time.advance(by: .seconds(1))
+        XCTAssertNil(pointer.item)
+    }
+
+    func testTheHoverRegionsOfTwoCardsMeetInTheGapBetweenThem() throws {
+        func card(_ id: String) -> some View {
+            SidebarCard(isOpen: false, holdsSelection: false, mark: nil, identifier: id,
+                        header: { Color.clear.frame(height: 40) }, content: { EmptyView() }, menu: { EmptyView() })
+        }
+        let host = NSHostingView(rootView: VStack(spacing: CardSpacing.card) { card("a"); card("b") }.frame(width: 180))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        func regions(in view: NSView) -> [NSView] {
+            (view is SidebarHoverView ? [view] : []) + view.subviews.flatMap(regions)
+        }
+        // The visible part, which the tracking area follows: a clip by an ancestor would open the gap again.
+        let frames = regions(in: host).map { $0.convert($0.visibleRect, to: nil) }.sorted { $0.minY < $1.minY }
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertEqual(try XCTUnwrap(frames.first).maxY, try XCTUnwrap(frames.last).minY, accuracy: 0.01)
+    }
 }

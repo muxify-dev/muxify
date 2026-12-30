@@ -29,7 +29,11 @@ struct SidebarRail: View {
     let store: WorkspaceStore
     let peekWidth: CGFloat
     @State private var pointer = RailPointer()
-    @State private var hovered: QuickSwitchTarget?
+    @State private var cells = HoverPointer<QuickSwitchTarget>()
+    @Environment(\.scheduler) private var scheduler
+    private static let cellSpacing: CGFloat = 4
+
+    private var hovered: QuickSwitchTarget? { cells.item }
 
     private var location: QuickSwitchTarget? {
         store.shownSidebarMode == .board ? store.board.activeTopic?.quickSwitchTarget
@@ -59,23 +63,24 @@ struct SidebarRail: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(spacing: 4) {
+                    VStack(spacing: Self.cellSpacing) {
                         if store.sessionsVisible {
                             if board.mode == .board {
                                 let items = board.itemsAboveBenchLine
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                     if let target = item.quickSwitchTarget {
                                         boardCell(item, hint: index + 1, board: board)
-                                            .modifier(CellPosition(target: target, hovered: $hovered, clearOnExit: true))
+                                            .modifier(CellPosition(target: target, cells: cells, gap: Self.cellSpacing, clearOnExit: true))
                                     }
                                 }
                                 let opened = board.openBelowBenchLine
                                 if board.isBenchShown != nil || !opened.isEmpty {
                                     Divider().frame(width: 30).padding(.top, 4)
+                                        .onSidebarHover(gap: Self.cellSpacing) { cells.pointer(isOnLine: $0, scheduler: scheduler) }
                                 }
                                 ForEach(opened, id: \.self) { target in
                                     openedCell(target, board: board)
-                                        .modifier(CellPosition(target: target, hovered: $hovered, clearOnExit: true))
+                                        .modifier(CellPosition(target: target, cells: cells, gap: Self.cellSpacing, clearOnExit: true))
                                 }
                             } else if board.sessionsEnabled {
                                 ForEach(Array(store.sessions.enumerated()), id: \.element.id) { index, session in
@@ -87,7 +92,7 @@ struct SidebarRail: View {
                                         SessionCardMenu(store: store, state: state).body
                                     }
                                     .equatable()
-                                    .modifier(CellPosition(target: .session(session.id), hovered: $hovered))
+                                    .modifier(CellPosition(target: .session(session.id), cells: cells, gap: Self.cellSpacing))
                                 }
                             }
                         }
@@ -107,7 +112,7 @@ struct SidebarRail: View {
         .onSidebarHover { pointer.overRail($0, store: store) }
         .onChange(of: store.sidebarPeek) { _, peek in
             if peek == .closed {
-                hovered = nil
+                cells.clear()
                 pointer.panelClosed()
             }
         }
@@ -188,14 +193,16 @@ private struct RailHost: Equatable {
 
 private struct CellPosition: ViewModifier {
     let target: QuickSwitchTarget
-    @Binding var hovered: QuickSwitchTarget?
+    let cells: HoverPointer<QuickSwitchTarget>
+    /// The space between two cells.
+    let gap: CGFloat
     var clearOnExit = false
+    @Environment(\.scheduler) private var scheduler
 
     func body(content: Content) -> some View {
         content
-            .onSidebarHover { inside in
-                if inside { hovered = target }
-                else if clearOnExit && hovered == target { hovered = nil }
+            .onSidebarHover(gap: gap) { inside in
+                if inside || clearOnExit { cells.pointer(isInside: inside, item: target, scheduler: scheduler) }
             }
             .id(target)
     }

@@ -25,6 +25,7 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     @Environment(\.chromeTheme) private var chromeTheme
     @Environment(\.hoverMark) private var hoverMark
     @Environment(CardPointer.self) private var cardPointer: CardPointer?
+    @Environment(\.scheduler) private var scheduler
     /// The card's frame in the viewport, kept as it was while a drag lifts the card, so the header does not stick to the
     /// top of the viewport when the card is dragged past it.
     @State private var frame: CGRect = .zero
@@ -94,7 +95,9 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
             }
             .allowsHitTesting(false)
         }
-        .onSidebarHover { cardPointer?.pointer(isInside: $0, card: identifier) }
+        .onSidebarHover(gap: CardSpacing.card) {
+            cardPointer?.pointer(isInside: $0, item: identifier, scheduler: scheduler)
+        }
         // On the whole card, so the space around the rows has it too. A row or heading with its own menu keeps that one.
         .contextMenu { menu() }
         .opacity(restingOpacity)
@@ -126,7 +129,7 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 9, style: .continuous) }
     /// The pointer on a card of this list wins over the mark of a rail cell: the two are never both there.
     private var hover: CardHover {
-        guard let card = cardPointer?.card else { return hoverMark }
+        guard let card = cardPointer?.item else { return hoverMark }
         return card == identifier ? .here : .elsewhere
     }
 
@@ -145,16 +148,9 @@ enum CardHover: Equatable {
     }
 }
 
-/// The card that the pointer is on, in one Sidebar or peek. Each card draws its border from it, so the Location knows
-/// when the pointer is on another card.
-@MainActor @Observable final class CardPointer {
-    private(set) var card: String?
-
-    /// The exit of one card and the entry of the next come in either order.
-    func pointer(isInside: Bool, card: String) {
-        if isInside { self.card = card } else if self.card == card { self.card = nil }
-    }
-}
+/// The card that the pointer is on, in one Sidebar or peek, by its identifier. Each card draws its border from it, so the
+/// Location knows when the pointer is on another card.
+typealias CardPointer = HoverPointer<String>
 
 /// The border of the card that the pointer is on, or whose rail cell it is on, when it is not the Location: the many
 /// colours of the Location's border, in the dash of a drop slot.
@@ -405,8 +401,9 @@ struct CardBlock: Identifiable {
     let items: [BoardModel.SessionChildren.Item]
 }
 
-/// The room between the rows of an open card.
+/// The room between the cards of a list, and between the rows of an open card.
 enum CardSpacing {
+    static let card: CGFloat = 6
     static let row: CGFloat = 1
 }
 

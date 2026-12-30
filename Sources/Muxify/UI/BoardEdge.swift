@@ -37,6 +37,8 @@ struct BenchLine: View {
     /// The cards that are not Pinned, in list order: a drop anchors the line to one of them.
     let cards: [BoardCardID]
     @Environment(\.interfaceFontSize) private var fontSize
+    @Environment(CardPointer.self) private var cardPointer: CardPointer?
+    @Environment(\.scheduler) private var scheduler
 
     var body: some View {
         let title = isBenchShown ? "Hide Bench" : "Bench"
@@ -59,6 +61,7 @@ struct BenchLine: View {
         .accessibilityAction(.default) { store.toggleBench() }
         .accessibilityActions { moves }
         .contextMenu { moves }
+        .onSidebarHover(gap: CardSpacing.card) { cardPointer?.pointer(isOnLine: $0, scheduler: scheduler) }
         .listDragItem(.benchLine, drag: drag, shown: order, cornerRadius: 6)
     }
 

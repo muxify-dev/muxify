@@ -135,7 +135,7 @@ private struct BoardSection: View {
     @Environment(\.interfaceFontSize) private var fontSize
     let store: WorkspaceStore
     let model: BoardModel
-    @State private var drag = ListDrag<BoardDragID>(spacing: 6, dividerItems: [.benchLine])
+    @State private var drag = ListDrag<BoardDragID>(spacing: CardSpacing.card, dividerItems: [.benchLine])
     /// The cards whose "N more…" the user pressed.
     @State private var showingAllRows: Set<TopicGroupID> = []
     /// The No Topic Session cards whose "N more…" the user pressed, by Session ID.
@@ -158,7 +158,7 @@ private struct BoardSection: View {
 
     /// The coordinate space of the Board's content, from the top of its first item.
     static let contentSpace = "topics-content"
-    static let contentSpacing: CGFloat = 6
+    static let contentSpacing = CardSpacing.card
     static let contentInset: CGFloat = 4
 
     private var geometry: BenchGeometry {
@@ -1240,7 +1240,7 @@ private struct SessionsSection: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     // Not lazy, for the same reason as the Board.
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: CardSpacing.card) {
                         // Read here, not in each card: see SidebarCardState.swift.
                         let cards = store.sessionsList.map { item -> SessionsCard in
                             switch item {
