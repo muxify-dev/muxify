@@ -230,7 +230,7 @@ if [ "$1" = -dvv ]; then echo "Authority=Muxify Release Signing" >&2; fi''')
         self.assertEqual(info["MuxifyUpdateFeedBaseURL"], self.FEED_BASE_URL)
         self.assertEqual(info["MuxifyUpdateChannel"], "stable")
         self.assertEqual(info["SUPublicEDKey"], self.PUBLIC_KEY)
-        # make install builds this same product, so it must stay without the stamps.
+        # make install-mac builds this same product, so it must stay without the stamps.
         built = plistlib.loads((self.root / self.BUILT_APP / "Contents/Info.plist").read_bytes())
         self.assertNotIn("MuxifyUpdateFeedBaseURL", built)
         self.assertNotIn("MuxifyUpdateChannel", built)

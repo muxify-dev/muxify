@@ -16,7 +16,7 @@ let appDelegate = MainActor.assumeIsolated {
     // could not move in the Diagnostics log.
     StateDatabase.reportProblem = { Diagnostics.report("state: \($0)") }
     let windows = AppWindows(configStore: configStore, visitStore: VisitStore(paths: MuxifyPaths()))
-    // Nil in a build without a feed, such as Debug or `make install` (UpdateFeed).
+    // Nil in a build without a feed, such as Debug or `make install-mac` (UpdateFeed).
     let updater = SparkleUpdater.startIfConfigured(update: configStore.config.update)
     GhosttyRuntime.shared.delegate = windows
     return AppDelegate(windows: windows, updater: updater)

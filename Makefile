@@ -1,7 +1,7 @@
 APP := build/Build/Products/Debug/Muxify.app
 RELEASE_APP := build/Build/Products/Release/Muxify.app
 INSTALL_DIR ?= /Applications
-# Ad-hoc by default, and make install re-signs with a local self-signed
+# Ad-hoc by default, and make install-mac re-signs with a local self-signed
 # certificate. Name a certificate and its team to sign every build instead.
 # A certificate lets macOS keep Local Network, Accessibility and Input
 # Monitoring grants across rebuilds.
@@ -33,7 +33,7 @@ XCODEBUILD_TEST = env TEST_RUNNER_MUXIFY_REQUIRE_TMUX="$$MUXIFY_REQUIRE_TMUX" TE
 STRESS_ITERATIONS ?= 5
 STRESS_ONLY ?=
 
-.PHONY: all setup tools project build test test-scripts test-swift bench-git test-stress test-linux test-live-linux test-release local-check test-update sparkle release-secrets verify verify-all verify-gate full-run full-run-status run install release host-cli host-cli-linux host-cli-darwin clean
+.PHONY: all setup tools project build test test-scripts test-swift bench-git test-stress test-linux test-live-linux test-release local-check test-update sparkle release-secrets verify verify-all verify-gate full-run full-run-status run install-mac release host-cli host-cli-linux host-cli-darwin clean
 
 all: build
 
@@ -198,7 +198,7 @@ host-cli-darwin:
 release:
 	./scripts/package-release.sh "$(or $(TAG),tip)"
 
-install: project
+install-mac: project
 	xcodebuild -project Muxify.xcodeproj -scheme Muxify -configuration Release -destination "platform=macOS,arch=arm64" \
 		-derivedDataPath build -clonedSourcePackagesDirPath build/SourcePackages $(XCODEBUILD_SETTINGS) -quiet CODE_SIGN_IDENTITY="$(MUXIFY_SIGN_IDENTITY)" DEVELOPMENT_TEAM="$(MUXIFY_DEVELOPMENT_TEAM)" build
 	$(if $(filter -,$(MUXIFY_SIGN_IDENTITY)),./scripts/sign-local.sh "$(RELEASE_APP)")
