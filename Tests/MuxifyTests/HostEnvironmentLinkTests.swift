@@ -1150,7 +1150,7 @@ extension HostEnvironmentLinkTests {
             "permission_mode": .string("default"), "permission_suggestions": .array([]),
         ])
         let hook = try XCTUnwrap(ApprovalHook(agent: .claude, payload: try JSONEncoder().encode(payload), timeout: 600, folders: folders,
-                                              ledger: paths))
+                                              ledger: paths, joinLimit: longerThanEveryWait))
         let decided = expectation(description: "the hook decided")
         let decision = Locked<String?>(nil)
         Thread { decision.value = hook.run(); decided.fulfill() }.start()

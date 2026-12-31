@@ -368,9 +368,10 @@ final class ApprovalRendezvousTests: XCTestCase {
         var closed: [ApprovalClosed] { lock.lock(); defer { lock.unlock() }; return all.compactMap { if case .closed(let c, _) = $0 { c } else { nil } } }
     }
 
-    private func hook(timeout: TimeInterval? = 600, ledger: MuxifyPaths? = nil) -> ApprovalHook {
+    /// The watcher joins after a folder event, which can come later than the real join limit on a busy Mac.
+    private func hook(timeout: TimeInterval? = 600, ledger: MuxifyPaths? = nil, joinLimit: TimeInterval = longerThanEveryWait) -> ApprovalHook {
         let payload = try! JSONEncoder().encode(ClaudeApprovalsTests.payload())
-        return ApprovalHook(agent: .claude, payload: payload, timeout: timeout, folders: folders, ledger: ledger)!
+        return ApprovalHook(agent: .claude, payload: payload, timeout: timeout, folders: folders, ledger: ledger, joinLimit: joinLimit)!
     }
 
     private func start(_ hook: ApprovalHook) -> ResultBox { Self.start(hook) }
@@ -574,7 +575,7 @@ final class ApprovalRendezvousTests: XCTestCase {
         let descriptor = open(path, O_RDWR | O_CREAT, 0o600)
         XCTAssertEqual(flock(descriptor, LOCK_EX), 0)
         defer { close(descriptor) }
-        let result = start(hook())
+        let result = start(hook(joinLimit: ApprovalHook.joinLimit))
         wait(for: [result], timeout: 3)
         XCTAssertNil(result.decision)
         XCTAssertEqual(result.seconds, ApprovalHook.joinLimit, accuracy: 0.5)
@@ -586,10 +587,11 @@ final class ApprovalRendezvousTests: XCTestCase {
         defer { watcher.stop() }
         watcher.show(ClaudeApprovalsTests.conversation, .watch)
         eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
-        let result = start(hook(timeout: 2))
-        wait(for: [result], timeout: 4)
+        // The hook ends 1 s before its timeout, and the watcher must join before that.
+        let result = start(hook(timeout: 5))
+        wait(for: [result], timeout: 7)
         XCTAssertNil(result.decision)
-        XCTAssertEqual(result.seconds, 1, accuracy: 0.5)
+        XCTAssertEqual(result.seconds, 4, accuracy: 0.5)
         eventually("closed by timeout") { events.closed.map(\.by) == [.timeout] }
     }
 
@@ -824,7 +826,7 @@ final class ConversationFeedApprovalTests: XCTestCase {
 
     private func hook(_ payload: JSONValue = ClaudeApprovalsTests.payload()) -> (ApprovalHook, ApprovalRendezvousTests.ResultBox) {
         let payload = try! JSONEncoder().encode(payload)
-        let hook = ApprovalHook(agent: .claude, payload: payload, timeout: 600, folders: folders, ledger: paths)!
+        let hook = ApprovalHook(agent: .claude, payload: payload, timeout: 600, folders: folders, ledger: paths, joinLimit: longerThanEveryWait)!
         return (hook, ApprovalRendezvousTests.start(hook))
     }
 

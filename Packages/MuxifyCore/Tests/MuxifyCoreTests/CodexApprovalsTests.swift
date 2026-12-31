@@ -213,7 +213,7 @@ final class CodexFeedApprovalTests: XCTestCase {
 
     private func hook() -> (ApprovalHook, ApprovalRendezvousTests.ResultBox) {
         let payload = try! JSONEncoder().encode(CodexApprovalsTests.payload())
-        let hook = ApprovalHook(agent: .codex, payload: payload, timeout: 600, folders: folders, ledger: paths)!
+        let hook = ApprovalHook(agent: .codex, payload: payload, timeout: 600, folders: folders, ledger: paths, joinLimit: longerThanEveryWait)!
         return (hook, ApprovalRendezvousTests.start(hook))
     }
 

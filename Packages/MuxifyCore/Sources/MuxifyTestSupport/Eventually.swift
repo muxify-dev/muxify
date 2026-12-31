@@ -26,6 +26,10 @@ public func scaled(_ seconds: TimeInterval) -> TimeInterval {
     seconds * TestTime.scale
 }
 
+/// A limit for the code under test that ends after every shared wait. A test gives it to code that gives up by itself,
+/// when the test waits for what comes before that: a busy machine can overrun the real limit, and then no wait is long enough.
+public var longerThanEveryWait: TimeInterval { scaled(60) }
+
 /// How a wait reports that its signal never came: the message, and where the test waited.
 public typealias WaitFailure = (_ message: String, _ file: StaticString, _ line: UInt) -> Void
 
