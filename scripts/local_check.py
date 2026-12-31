@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
+# local_check.py 1 - a copy of muxify-dev/muxify-mobile scripts/local_check.py @ 999b01b; fix it there, then run scripts/ios-scripts update.
 """Runs a check on this Mac and posts its result to GitHub as a commit status of HEAD.
 
     python3 -I scripts/local_check.py <context> -- <command> [<argument>...]
 
-GitHub often has no macOS runner, so a pull request gets its macOS checks from here (docs/test-strategy.md, "When each
-layer runs"). A status belongs to one commit, so the script refuses a checkout whose files differ from HEAD, and a
-HEAD that is not on GitHub or does not contain origin/master. One check runs at a time on a Mac: the others wait.
-
-muxify and muxify-mobile have the same copy of this file and of its test.
+For a repo whose pull requests get checks from a computer and not from GitHub. A status belongs to one commit, so the
+script refuses a checkout whose files differ from HEAD, and a HEAD that is not on GitHub or does not contain the default
+branch of origin. One check runs at a time on a computer, of all repos with a copy: the others wait.
 """
 
 import fcntl
@@ -32,12 +31,12 @@ def git(*args):
 
 
 def commit_to_check():
-    """HEAD, when a result for the files of now is a result for HEAD merged into master."""
+    """HEAD, when a result for the files of now is a result for HEAD merged into the default branch."""
     if git('status', '--porcelain'):
         raise Refused('the checkout has changes that are not committed')
-    git('fetch', '--quiet', 'origin', 'master')
+    git('fetch', '--quiet', 'origin', 'HEAD')
     if subprocess.run(['git', 'merge-base', '--is-ancestor', 'FETCH_HEAD', 'HEAD']).returncode:
-        raise Refused('HEAD does not contain origin/master: rebase and push first')
+        raise Refused('HEAD does not contain the default branch of origin: rebase and push first')
     return git('rev-parse', 'HEAD')
 
 
