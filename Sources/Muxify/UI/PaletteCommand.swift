@@ -41,6 +41,7 @@ enum PaletteCommand: String, CaseIterable {
     case splitWindowRight = "Split Window Right"
     case splitWindowDown = "Split Window Down"
     case equalizePanes = "Equalize Panes"
+    case savePaneRecording = "Save Pane Recording"
     case showSidebar = "Show Sidebar"
     case hideSidebar = "Hide Sidebar"
     case useSidebarRail = "Use Sidebar Rail"
@@ -192,6 +193,8 @@ enum PaletteCommand: String, CaseIterable {
             .noMirror("An Agent splits a Pane with tmux's own split-window.")
         case .equalizePanes:
             .noMirror("An Agent spreads a Window's Panes out with tmux's own select-layout.")
+        case .savePaneRecording:
+            .noMirror("It saves what the user sees in one App Window, when the user sees a fault there.")
         case .maximize, .restore, .maximizeTerminal, .maximizeBrowser, .focusTerminal, .focusBrowser, .showSidebar, .hideSidebar,
              .useSidebarRail, .useFullSidebar, .peekSidebar, .closeSidebarPeek,
              .switchToSessions, .switchToBoard, .showTerminal, .hideTerminal, .showBrowser, .hideBrowser, .nextSession, .previousSession, .nextTopic, .previousTopic,
@@ -245,7 +248,7 @@ enum PaletteCommand: String, CaseIterable {
              .removeSessionFromTopic, .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .clearTopicNote,
              .renameWindow, .moveTopicUp, .moveTopicDown, .maximizeTerminal, .maximizeBrowser, .focusTerminal,
              .focusBrowser, .zoomPane, .closePane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight,
-             .splitWindowDown, .equalizePanes, .chooseUnbenched, .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove,
+             .splitWindowDown, .equalizePanes, .savePaneRecording, .chooseUnbenched, .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove,
              .moveBenchLineBelow, .replaceFromBench, .nextSession, .previousSession, .nextTopic, .previousTopic, .newAppWindow,
              .newWindow, .newSession, .newWorktree, .removeWorktree, .settings, .permissions, .openConfig, .openConfigOn, .reloadConfig,
              .installExtensions, .installCLI, .checkForUpdates, .newTab, .closeTab, .closeOtherTabs, .closeTabs, .reopenClosedTab, .openLocation, .nextTab,
@@ -264,8 +267,8 @@ enum PaletteCommand: String, CaseIterable {
         case .markRead, .markUnread, .markAllRead, .removeSessionFromTopic, .clearTopicNote, .moveTopicUp, .moveTopicDown,
              .pinTopic, .unpinTopic, .unbench, .bench, .maximize, .restore, .maximizeTerminal, .maximizeBrowser,
              .focusTerminal, .focusBrowser, .zoomPane, .closePane, .splitPaneRight, .splitPaneDown, .splitPaneLeft,
-             .splitPaneUp, .splitWindowRight, .splitWindowDown, .equalizePanes, .showSidebar, .hideSidebar, .useSidebarRail,
-             .useFullSidebar, .peekSidebar, .closeSidebarPeek, .switchToSessions, .switchToBoard, .showBench, .hideBench,
+             .splitPaneUp, .splitWindowRight, .splitWindowDown, .equalizePanes, .savePaneRecording, .showSidebar, .hideSidebar,
+             .useSidebarRail, .useFullSidebar, .peekSidebar, .closeSidebarPeek, .switchToSessions, .switchToBoard, .showBench, .hideBench,
              .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove, .moveBenchLineBelow, .showTerminal, .hideTerminal,
              .showBrowser, .hideBrowser, .nextSession, .previousSession, .nextTopic, .previousTopic, .newAppWindow,
              .newWindow, .newSession, .settings, .permissions, .openConfig, .reloadConfig, .installExtensions, .installCLI,
@@ -351,6 +354,7 @@ extension CommandPalette {
             case .maximizeBrowser: return store.panelLayout.maximized != .browser && store.canMaximize(.browser)
             case .focusTerminal, .focusBrowser: return store.currentBrowser != nil
             case .zoomPane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight, .splitWindowDown, .equalizePanes, .renameWindow: return store.selectedWindow != nil
+            case .savePaneRecording: return store.canSavePaneRecording
             case .closePane: return store.link.features.contains(.closePane) && store.selectedWindow != nil
             case .useSidebarRail: return !store.sidebarRail
             case .useFullSidebar: return store.sidebarRail
@@ -448,6 +452,7 @@ extension CommandPalette {
         case .splitWindowRight: store.splitCurrentPane(.right, full: true)
         case .splitWindowDown: store.splitCurrentPane(.down, full: true)
         case .equalizePanes: store.equalizePanes()
+        case .savePaneRecording: store.savePaneRecording()
         case .newAppWindow: store.onNewAppWindow?()
         case .newWindow: store.newWindow()
         case .newSession: store.newSession()

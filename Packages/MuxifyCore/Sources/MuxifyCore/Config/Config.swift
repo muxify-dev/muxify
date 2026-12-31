@@ -64,10 +64,14 @@ public struct Config: Equatable {
         public var enabled = false
         /// `diagnostics.display_links`: the display-link probe, off by default, since it fills the log fast.
         public var displayLinks = false
+        /// `diagnostics.record_panes`: the app keeps the last minutes of each native Pane in memory, for Save Pane
+        /// Recording. Off by default, since a Pane can show secrets.
+        public var recordPanes = false
 
-        public init(enabled: Bool = false, displayLinks: Bool = false) {
+        public init(enabled: Bool = false, displayLinks: Bool = false, recordPanes: Bool = false) {
             self.enabled = enabled
             self.displayLinks = displayLinks
+            self.recordPanes = recordPanes
         }
     }
 
@@ -1151,7 +1155,10 @@ private struct ConfigReader {
 
     mutating func readDiagnostics(_ node: Node) {
         for (name, key, value) in entries(of: node, "diagnostics") {
-            guard name == "enabled" || name == "display_links" else {
+            let settings: [String: WritableKeyPath<Config.Diagnostics, Bool>] = [
+                "enabled": \.enabled, "display_links": \.displayLinks, "record_panes": \.recordPanes,
+            ]
+            guard let setting = settings[name] else {
                 problem(at: key, "unknown key \"diagnostics.\(name)\"")
                 continue
             }
@@ -1159,7 +1166,7 @@ private struct ConfigReader {
                 problem(at: value, "diagnostics.\(name): expected a boolean")
                 continue
             }
-            if name == "enabled" { config.diagnostics.enabled = enabled } else { config.diagnostics.displayLinks = enabled }
+            config.diagnostics[keyPath: setting] = enabled
         }
     }
 

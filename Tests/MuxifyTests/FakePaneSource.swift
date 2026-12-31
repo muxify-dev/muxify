@@ -8,6 +8,8 @@ final class FakePaneSource: PaneSource {
     var onMasterReady: () -> Void = {}
     var onReconnect: () -> Void = {}
     var onEvent: (PaneSourceEvent) -> Void = { _ in }
+    var onRecord: (PaneID, PaneRecorder.Event) -> Void = { _, _ in }
+    var text: Result<String, PaneRecordingError> = .success("")
     var clientName: String? = "client-1"
     var programsMayCopy = false
     var gaveAllLines = true
@@ -43,6 +45,7 @@ final class FakePaneSource: PaneSource {
         asked.append("resize \(pane.rawValue) \(columns.map { "-x \($0)" } ?? "")\(rows.map { "-y \($0)" } ?? "")")
     }
     func gaveAllLines(of pane: PaneID, _ answer: @escaping (Bool) -> Void) { answer(gaveAllLines) }
+    func readText(of pane: PaneID, _ answer: @escaping (Result<String, PaneRecordingError>) -> Void) { answer(text) }
     func openScreen(for command: String) -> ScreenClient? { nil }
     func screenClosed() {}
     func checkScreen() {}

@@ -14,6 +14,7 @@ final class SurfaceBytes: @unchecked Sendable {
     private static let sliceBytes = 16 * 1024
 
     private let onInput: (Data) -> Void
+    private let recorder: PaneRecorder?
     /// Guards what follows it.
     private let condition = NSCondition()
     /// `sized` marks a screen, which waits until the terminal has the view's grid.
@@ -32,6 +33,7 @@ final class SurfaceBytes: @unchecked Sendable {
 
     /// The view's grid changed. The terminal takes it later, on the Surface's IO thread.
     func resized(rows: Int, columns: Int) {
+        recorder?.record(.resized(columns: columns, rows: rows))
         condition.lock()
         let grid = Grid(rows: rows, columns: columns)
         // A report of an earlier grid says nothing about this one.
@@ -41,7 +43,8 @@ final class SurfaceBytes: @unchecked Sendable {
         condition.unlock()
     }
 
-    init(onInput: @escaping (Data) -> Void) {
+    init(recorder: PaneRecorder? = nil, onInput: @escaping (Data) -> Void) {
+        self.recorder = recorder
         self.onInput = onInput
     }
 
@@ -76,6 +79,16 @@ final class SurfaceBytes: @unchecked Sendable {
         }
         condition.unlock()
         wait { backlog > Self.backlogLimit }
+    }
+
+    /// Runs `done` once Ghostty has read all that it got before. After `close()` it never runs.
+    func afterOutput(_ done: @escaping @MainActor () -> Void) {
+        condition.lock()
+        if !closed {
+            waiting.append((Data(), false, done))
+            condition.broadcast()
+        }
+        condition.unlock()
     }
 
     /// Drops what is not read yet, and returns when the thread is out of the Surface, which can then be freed.
@@ -130,6 +143,7 @@ final class SurfaceBytes: @unchecked Sendable {
             while start < bytes.endIndex, !closed {
                 let slice = bytes[start..<min(start + Self.sliceBytes, bytes.endIndex)]
                 condition.unlock()
+                recorder?.record(.ghostty(slice))
                 autoreleasepool {
                     slice.withUnsafeBytes { raw in
                         ghostty_surface_write_buffer(surface, raw.bindMemory(to: UInt8.self).baseAddress, UInt(raw.count))
@@ -153,6 +167,7 @@ final class SurfaceBytes: @unchecked Sendable {
     /// Gives the terminal the app's own bytes, between those of the output. Called with the lock held.
     private func feed(_ text: String, to surface: ghostty_surface_t) {
         condition.unlock()
+        recorder?.record(.ghostty(Data(text.utf8)))
         autoreleasepool {
             Array(text.utf8).withUnsafeBufferPointer { ghostty_surface_write_buffer(surface, $0.baseAddress, UInt($0.count)) }
         }
