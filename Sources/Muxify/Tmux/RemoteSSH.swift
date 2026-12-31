@@ -275,7 +275,7 @@ final class RemoteSSH {
             :
         else
             case "$absence" in
-                *"no server running"*|*"no sessions"*|*"error connecting"*"No such file or directory"*)
+                *"no server running"*|*"no sessions"*|*"no current target"*|*"error connecting"*"No such file or directory"*)
                     printf '%s\\nempty\\n' "${HOME}\(Tmux.separator)$(uname -n)" | report ;;
             esac
         fi
