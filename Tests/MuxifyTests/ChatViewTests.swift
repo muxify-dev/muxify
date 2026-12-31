@@ -876,6 +876,40 @@ final class ChatViewTests: XCTestCase {
         XCTAssertTrue(chat.canSend)
     }
 
+    func testABlockedAgentWithNoCardOffersItsTerminalOnceACardHadTimeToCome() {
+        let scheduler = VirtualScheduler()
+        let chat = ChatView(paneID: "%1", scheduler: scheduler)
+        chat.follow()
+        chat.edit("yes")
+        chat.receive([head("a", count: 0, status: .blocked)])
+        scheduler.advance(by: .seconds(1.9))
+        XCTAssertEqual(chat.sendBlock, .approval, "the card can still come")
+        chat.receive([head("a", count: 1, status: .blocked)])
+        scheduler.advance(by: .seconds(0.2))
+        XCTAssertEqual(chat.sendBlock, .approvalInTerminal, "a new head started the wait again")
+        XCTAssertEqual(chat.sendBlock?.reason, "The Approval is in the terminal · Answer in Terminal")
+        XCTAssertFalse(chat.canSend)
+
+        chat.receive([.head(ConversationHead(agent: .claude, id: "a", count: 1, status: .blocked, approvals: ["p1"]))])
+        XCTAssertEqual(chat.sendBlock, .approval)
+        chat.receive([head("a", count: 1, status: .working)])
+        XCTAssertNil(chat.sendBlock)
+        chat.receive([head("a", count: 1, status: .blocked)])
+        XCTAssertEqual(chat.sendBlock, .approval, "the next Approval did not get its own time")
+    }
+
+    func testDuringAutoReviewSendIsOnAndTheStatusLineSaysWhoDecides() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow()
+        chat.edit("go on")
+        link.sendConversation([.head(ConversationHead(agent: .codex, id: "a", count: 0, status: .working, autoReview: true))])
+        XCTAssertTrue(chat.canSend)
+        XCTAssertEqual(chat.statusLine(at: .now, active: chat.active), "Codex · working · Auto-review")
+        link.sendConversation([.head(ConversationHead(agent: .codex, id: "a", count: 0, status: .working))])
+        XCTAssertEqual(chat.statusLine(at: .now, active: chat.active)?.contains("Auto-review"), false)
+    }
+
     // MARK: An Agent that starts
 
     private func startingHead(_ agent: AgentKind = .claude, id: String? = nil, count: Int = 0, now: Date? = nil) -> ConversationItem {

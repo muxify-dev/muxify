@@ -1429,6 +1429,8 @@ final class ProtocolWireTests: XCTestCase {
              #"{"head":{"adapter_failure":"gone","adapter_restarts":true,"agent":"membr","approvals":[],"count":4,"id":"m-1","status":null}}"#),
             (.head(ConversationHead(agent: .claude, id: "c-1", count: 214, status: .working, sendOff: "Claude Code shows its agent list")),
              #"{"head":{"agent":"claude","approvals":[],"count":214,"id":"c-1","send_off":"Claude Code shows its agent list","status":"working"}}"#),
+            (.head(ConversationHead(agent: .codex, id: "c-1", count: 214, status: .working, autoReview: true)),
+             #"{"head":{"agent":"codex","approvals":[],"auto_review":true,"count":214,"id":"c-1","status":"working"}}"#),
             (.head(ConversationHead(agent: nil, id: nil, count: 0, status: nil)),
              #"{"head":{"agent":null,"approvals":[],"count":0,"id":null,"status":null}}"#),
             (.entry(ConversationEntry(entry: Entry(index: 5, at: at, role: .toolCall, tool: "Agent", text: "{}", call: "t1", threads: [thread], turn: 2))),

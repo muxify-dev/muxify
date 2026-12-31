@@ -9,6 +9,12 @@ struct AgentReport: Decodable {
     /// The background session of Claude Code that `conversation` runs in, and the Launcher that it reported.
     let job: String?
     let launcher: String?
+    /// The hook event that set `status`.
+    let event: String?
+    /// When the last hook event came, in seconds since 1970, from Codex's hook.
+    let at: Double?
+    /// Codex's own reviewer decides on the last request (Auto-review), so no person must answer.
+    let review: Bool?
 
     /// Empty for a Status that this version does not know.
     var statusMark: String { status.flatMap(AgentStatus.init(rawValue:))?.rawValue ?? "" }

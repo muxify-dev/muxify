@@ -584,6 +584,23 @@ final class ConversationFeedTests: XCTestCase {
         eventually("Send is on again") { received.heads.last.map { $0.sendOff == nil } == true }
     }
 
+    func testTheHeadSaysThatTheAgentsOwnReviewerDecidesUntilItHas() throws {
+        let file = transcript("c-m7")
+        try file.append(ClaudeFile.exchange(2))
+        let feed = ConversationFeed(roots: roots)
+        var reviewed = snapshot(conversation: "c-m7", file: file, status: "working")
+        reviewed.panes[0].agentReviews = true
+        feed.update(reviewed)
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the review") { received.heads.last?.autoReview == true }
+
+        reviewed.panes[0].agentReviews = false
+        feed.update(reviewed)
+        eventually("the end of the review") { received.heads.last?.autoReview == false }
+        XCTAssertEqual(received.heads.last?.status, .working)
+    }
+
     func testTheTasksOfASubagentUnderAKilledSubagentLeaveTheListToo() throws {
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         let (parent, child) = try launched("c-t5", at: t0)

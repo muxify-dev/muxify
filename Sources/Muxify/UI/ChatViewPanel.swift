@@ -217,7 +217,12 @@ struct ChatViewPanel: View {
                     .help(block?.reason ?? "Send to the Agent (↩). ⇧↩ makes a new line.")
                     .accessibilityIdentifier("chat-send")
             }
-            if let block {
+            if let block, block == .approvalInTerminal {
+                Button(block.reason) { chatView.showTerminal?() }
+                    .buttonStyle(.link)
+                    .font(fontSize.font(11))
+                    .accessibilityIdentifier("chat-answer-in-terminal")
+            } else if let block {
                 Text(block.reason)
                     .font(fontSize.font(11))
                     .foregroundStyle(.secondary)

@@ -39,6 +39,7 @@ enum CodexReports {
                     snapshot.panes[index].agentStatus = ""
                     snapshot.panes[index].agentConversation = ""
                     snapshot.panes[index].agentTranscript = ""
+                    snapshot.panes[index].agentEvent = ""
                 }
                 continue
             }
@@ -50,6 +51,9 @@ enum CodexReports {
             snapshot.panes[index].agentStatus = report?.statusMark ?? ""
             snapshot.panes[index].agentConversation = report?.conversation ?? ""
             snapshot.panes[index].agentTranscript = report?.transcript ?? ""
+            snapshot.panes[index].agentEvent = report?.event ?? ""
+            snapshot.panes[index].agentReviews = report?.review == true
+            snapshot.panes[index].agentReported = report?.at.map(Date.init(timeIntervalSince1970:))
         }
         let panes = Dictionary(snapshot.panes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for index in snapshot.windows.indices {

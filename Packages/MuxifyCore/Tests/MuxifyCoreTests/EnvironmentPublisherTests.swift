@@ -162,6 +162,36 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         await eventually("the job's new Status is not sent") { self.sentPanes(recorder).first?.agentStatus == "done" }
     }
 
+    func testACodexTurnThatEndsWithNoHookIsSentAsDoneWhileTmuxSaysNothing() async throws {
+        let codex = directory.appendingPathComponent("codex").path
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: codex)
+        #if os(macOS)
+        // macOS ends a copy of its own program at once, unless the copy is signed again.
+        _ = try CommandRunner().run(CommandInvocation(executable: "/usr/bin/codesign", arguments: ["--force", "--sign", "-", codex]))
+        #endif
+        let conversation = "01a13784-4701-7cc1-9e20-657cdcab1649"
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec \(codex) 600"])
+        try server.run(["set-environment", "-g", "HOME", directory.path])
+        try server.run(["select-pane", "-t", "work:", "-T", conversation])
+        func record(_ type: String) -> String {
+            let at = Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+            return #"{"timestamp":"\#(at)","type":"event_msg","payload":{"type":"\#(type)"}}"# + "\n"
+        }
+        let started = record("task_started")
+        try write(started, to: "rollout.jsonl")
+        let transcript = directory.appendingPathComponent("rollout.jsonl").path
+        try write(#"{"version":1,"conversation":"\#(conversation)","status":"working","at":\#(Date().timeIntervalSince1970),"transcript":"\#(transcript)"}"#,
+                  to: ".local/state/muxify/codex/\(conversation).json")
+        // The whole read finds every change in the end: without it, only the look at the Transcript can.
+        let recorder = start(wholeReadTicks: 1_000)
+        await eventually("no event shows the turn") { self.sentPanes(recorder).first?.agentStatus == "working" }
+        try await settle(recorder, controlClients: 1)
+
+        try write(started + record("agent_message") + record("task_complete"), to: "rollout.jsonl")
+        await eventually("the end of the turn is not sent") { self.sentPanes(recorder).first?.agentStatus == "done" }
+        XCTAssertEqual(sentPanes(recorder).first?.agentEvent, "task_complete")
+    }
+
     private func write(_ text: String, to path: String) throws {
         let file = directory.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1209,13 +1239,14 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
     }
 
     private func start(clientMarker: String? = nil, sent: SentLines? = nil, news: NewsLog? = nil,
-                       processes: @escaping @Sendable ([String], CommandRunner) -> String? = PaneProcesses.rows) -> Recorder {
+                       processes: @escaping @Sendable ([String], CommandRunner) -> String? = PaneProcesses.rows,
+                       wholeReadTicks: Int = EnvironmentPublisher.ticksPerWholeRead) -> Recorder {
         let recorder = Recorder()
         let startControlClient: TmuxControlClientStart = sent?.recording() ?? PipeControlClient.start
         let publisher = EnvironmentPublisher(server: server, topics: TopicStore(paths: paths),
                                              delivery: DispatchQueue(label: "test.environment-events"),
                                              startControlClient: startControlClient, clientMarker: clientMarker,
-                                             processes: processes, report: recorder.report)
+                                             processes: processes, wholeReadTicks: wholeReadTicks, report: recorder.report)
         publishers.append(publisher)
         if let news {
             publisher.start(news: news.add) { changes, _ in recorder.add(changes) }

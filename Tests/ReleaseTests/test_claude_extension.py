@@ -14,6 +14,7 @@ CONVERSATION = "7b0c1d2e-0a1b-4c3d-8e4f-5a6b7c8d9e0f"
 TRANSCRIPT = f"/claude config/projects/-work-game/{CONVERSATION}.jsonl"
 OPTIONS = ["@muxify_agent", "@muxify_agent_status", "@muxify_agent_conversation", "@muxify_agent_transcript"]
 STARTED = "@muxify_agent_started"
+EVENT = "@muxify_agent_event"
 
 
 @unittest.skipUnless(shutil.which("jq") and shutil.which("tmux"), "Claude Code Extension requires jq and tmux")
@@ -73,6 +74,43 @@ class ClaudeExtensionTests(unittest.TestCase):
         for name in OPTIONS:
             self.assertEqual(self.tmux("show", "-p", "-t", self.pane, name).stdout, "", name)
 
+    def option(self, name):
+        return self.tmux("show", "-pv", "-t", self.pane, name).stdout.strip()
+
+    def test_an_interrupt_ends_the_turn_and_a_denial_of_auto_mode_goes_on(self):
+        for event, status in [("PermissionRequest", "blocked"), ("Interrupt", "done"), ("PermissionRequest", "blocked"),
+                              ("PermissionDenied", "working")]:
+            self.hook(event)
+            self.assertEqual(self.option("@muxify_agent_status"), status, event)
+
+    def steps(self, steps, hook, status):
+        for event, agent, expected in steps:
+            hook(event, **({"agent_id": agent} if agent else {}))
+            self.assertEqual(status(), expected, (event, agent))
+
+    # A sub-agent that waits for a person blocks its parent until each one that asked has its answer.
+    ASKED = [("UserPromptSubmit", None, "working"), ("PostToolUse", "a1", "working"), ("PermissionRequest", "a1", "blocked"),
+             ("PostToolUse", None, "blocked"), ("PermissionRequest", "a2", "blocked"), ("PostToolUse", "a1", "blocked"),
+             ("PostToolUse", "a3", "blocked"), ("SubagentStop", "a2", "working"),
+             # The parent's turn ended, and its background sub-agent asks: the parent's own Status comes back.
+             ("Stop", None, "done"), ("PermissionRequest", "a1", "blocked"), ("PermissionDenied", "a1", "done"),
+             ("PermissionRequest", "a1", "blocked"), ("Stop", None, "done"), ("PostToolUse", "a1", "done")]
+
+    def test_a_subagent_that_waits_for_a_person_blocks_its_parent_until_the_answer(self):
+        self.steps(self.ASKED, self.hook, lambda: self.option("@muxify_agent_status"))
+
+    def test_a_subagent_of_a_background_session_blocks_its_report(self):
+        reports = {}
+        self.steps(self.ASKED, lambda event, **fields: reports.update(self.job_hook(event, **fields)),
+                   lambda: reports["59b909d2.json"]["status"])
+        self.assertEqual(reports["59b909d2.json"]["transcript"], TRANSCRIPT)
+
+    def test_the_event_is_the_one_that_set_the_status(self):
+        for event, expected in [("UserPromptSubmit", "UserPromptSubmit"), ("PostToolUse", "UserPromptSubmit"),
+                                ("PermissionRequest", "PermissionRequest"), ("PostToolUse", "PostToolUse"), ("SessionEnd", "")]:
+            self.hook(event)
+            self.assertEqual(self.option(EVENT), expected, event)
+
     def started(self):
         return self.tmux("show", "-pv", "-t", self.pane, STARTED).stdout.strip()
 
@@ -110,7 +148,7 @@ class ClaudeExtensionTests(unittest.TestCase):
         self.assertEqual(self.job_hook("SessionStart", source="fork"), {"59b909d2.json": report})
         for event, status in [("UserPromptSubmit", "working"), ("PermissionRequest", "blocked"), ("Stop", "done"), ("StopFailure", "failed")]:
             with self.subTest(event=event):
-                self.assertEqual(self.job_hook(event), {"59b909d2.json": report | {"status": status}})
+                self.assertEqual(self.job_hook(event), {"59b909d2.json": report | {"status": status, "event": event}})
         self.assertEqual(self.options(), dict.fromkeys(OPTIONS, ""))
 
     def test_a_job_keeps_its_report_through_clear_and_loses_it_when_it_ends(self):

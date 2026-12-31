@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -35,6 +36,65 @@ class CodexExtensionTests(unittest.TestCase):
     def report(self, conversation=CONVERSATION):
         return json.loads((self.reports / (conversation + ".json")).read_text())
 
+    def identity(self):
+        """The report without the keys about its last event."""
+        return {key: value for key, value in self.report().items() if key not in ("at", "event")}
+
+    def transcript(self, *contexts):
+        """A Transcript with a `turn_context` for each `(reviewer, policy)`, as Codex writes them, and records around them."""
+        path = self.home / "rollout.jsonl"
+        records = [{"type": "event_msg", "payload": {"type": "task_started"}}]
+        for reviewer, policy in contexts:
+            records += [{"type": "turn_context", "payload": {"approval_policy": policy, "approvals_reviewer": reviewer}},
+                        {"type": "response_item", "payload": {"type": "message", "text": '"type":"turn_context"'}}]
+        path.write_text("".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records))
+        return str(path)
+
+    def test_a_request_under_auto_review_keeps_the_agent_working(self):
+        granular = {"granular": {"sandbox_approval": True, "rules": True}}
+        for contexts, status in [([("auto_review", "on-request")], "working"), ([("auto_review", granular)], "working"),
+                                 ([("user", "on-request"), ("auto_review", "on-request")], "working"),
+                                 ([("auto_review", "on-request"), ("user", "on-request")], "blocked"),
+                                 ([("auto_review", "untrusted")], "blocked"), ([(None, "on-request")], "blocked"), ([], "blocked")]:
+            with self.subTest(contexts=contexts):
+                self.hook("Stop")
+                self.hook("PermissionRequest", transcript_path=self.transcript(*contexts))
+                self.assertEqual((self.report()["status"], self.report().get("review")), (status, True if status == "working" else None))
+                self.hook("PostToolUse")
+                self.assertEqual((self.report()["status"], self.report().get("review")), ("working", None))
+
+    def test_a_request_with_no_readable_transcript_asks_the_person(self):
+        for path in (None, "", str(self.home / "missing.jsonl"), str(self.home)):
+            self.hook("PermissionRequest", transcript_path=path)
+            self.assertEqual(self.report()["status"], "blocked", path)
+
+    def test_a_subagent_that_waits_for_a_person_blocks_its_parent_until_the_answer(self):
+        self.hook("UserPromptSubmit", transcript_path=TRANSCRIPT)
+        for event, agent, status in [
+            ("PostToolUse", "a1", "working"), ("PermissionRequest", "a1", "blocked"), ("PreToolUse", None, "blocked"),
+            ("PermissionRequest", "a2", "blocked"), ("PostToolUse", "a1", "blocked"), ("PostToolUse", "a3", "blocked"),
+            ("PreToolUse", "a2", "working"), ("Stop", None, "done"), ("PermissionRequest", "a1", "blocked"),
+            ("PostToolUse", "a1", "done"), ("PermissionRequest", "a1", "blocked"), ("Stop", None, "done"), ("PostToolUse", "a1", "done"),
+        ]:
+            self.hook(event, transcript_path=TRANSCRIPT if agent is None else "/sessions/of-a-subagent.jsonl",
+                      **({"agent_id": agent} if agent else {}))
+            self.assertEqual((self.report()["status"], self.report()["transcript"]), (status, TRANSCRIPT), (event, agent))
+        self.assertEqual(self.identity(), {"version": 1, "conversation": CONVERSATION, "status": "done", "transcript": TRANSCRIPT})
+
+    def test_a_subagent_under_auto_review_changes_nothing(self):
+        self.hook("UserPromptSubmit")
+        before = self.report()
+        self.hook("PermissionRequest", agent_id="a1", transcript_path=self.transcript(("auto_review", "on-request")))
+        self.assertEqual(self.report(), before)
+
+    def test_a_report_says_when_it_was_written_and_which_event_set_its_status(self):
+        for event, expected in [("UserPromptSubmit", "UserPromptSubmit"), ("PreToolUse", "UserPromptSubmit"),
+                                ("PermissionRequest", "PermissionRequest"), ("PostToolUse", "PostToolUse"), ("Interrupt", "Interrupt")]:
+            before = time.time()
+            self.hook(event)
+            self.assertEqual(self.report()["event"], expected)
+            self.assertTrue(before - 1 <= self.report()["at"] <= time.time() + 1)
+
     def test_reports_full_lifecycle_without_a_tmux_environment(self):
         for event, fields, expected in [
             ("SessionStart", {}, None),
@@ -52,7 +112,7 @@ class CodexExtensionTests(unittest.TestCase):
         ]:
             with self.subTest(event=event, fields=fields):
                 self.hook(event, transcript_path=TRANSCRIPT, **fields)
-                self.assertEqual(self.report(), {"version": 1, "conversation": CONVERSATION, "status": expected,
+                self.assertEqual(self.identity(), {"version": 1, "conversation": CONVERSATION, "status": expected,
                                                  "transcript": TRANSCRIPT})
         self.assertFalse((self.home / "different-state").exists())
         self.assertEqual((self.reports / (CONVERSATION + ".json")).stat().st_mode & 0o777, 0o600)
@@ -60,11 +120,11 @@ class CodexExtensionTests(unittest.TestCase):
 
     def test_transcript_key_is_written_only_for_a_nonempty_string_path(self):
         self.hook("Stop")
-        self.assertEqual(self.report(), {"version": 1, "conversation": CONVERSATION, "status": "done"})
+        self.assertEqual(self.identity(), {"version": 1, "conversation": CONVERSATION, "status": "done"})
         for bad in ("", None, 7, ["x"]):
             with self.subTest(bad=bad):
                 self.hook("Stop", transcript_path=bad)
-                self.assertEqual(self.report(), {"version": 1, "conversation": CONVERSATION, "status": "done"})
+                self.assertEqual(self.identity(), {"version": 1, "conversation": CONVERSATION, "status": "done"})
         self.hook("Stop", transcript_path=TRANSCRIPT)
         self.assertEqual(self.report()["transcript"], TRANSCRIPT)
 
@@ -277,7 +337,7 @@ class CodexApprovalHookTests(unittest.TestCase):
         (self.codex_home / "muxify-approval.sh").write_text("# an older script\n")
         self.assertIn(TRUST, self.install(), "a changed script changes what the hook runs")
 
-    def run_hook(self, muxify_output, status=0, **environment):
+    def run_hook(self, muxify_output, status=0, transcript=None, **environment):
         tools = self.home / "bin"
         tools.mkdir(exist_ok=True)
         fake = tools / "muxify"
@@ -286,7 +346,7 @@ class CodexApprovalHookTests(unittest.TestCase):
         fake.chmod(0o755)
         env = dict(self.env, PATH=str(tools) + os.pathsep + "/usr/bin:/bin", **environment)
         payload = json.dumps(dict(session_id=CONVERSATION, hook_event_name="PermissionRequest", tool_name="Bash",
-                                  tool_input=dict(command="touch c3")))
+                                  transcript_path=transcript, tool_input=dict(command="touch c3")))
         result = subprocess.run(["sh", str(APPROVAL)], input=payload, env=env, text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -298,6 +358,15 @@ class CodexApprovalHookTests(unittest.TestCase):
         self.assertEqual((self.home / "args").read_text(), "agent approval --agent codex --timeout %d\n" % script_timeout())
         self.assertEqual(json.loads((self.home / "payload").read_text())["tool_input"], dict(command="touch c3"))
         self.assertNotIn("TMUX", APPROVAL.read_text())
+
+    def test_under_auto_review_codex_decides_and_no_card_shows(self):
+        transcript = self.home / "rollout.jsonl"
+        for reviewer, asks in [("auto_review", False), ("user", True)]:
+            transcript.write_text(json.dumps({"type": "turn_context", "payload": {"approval_policy": "on-request", "approvals_reviewer": reviewer}},
+                                             separators=(",", ":")) + "\n")
+            (self.home / "args").unlink(missing_ok=True)
+            self.assertEqual(self.run_hook("decision", transcript=str(transcript)), "decision" if asks else "")
+            self.assertEqual((self.home / "args").exists(), asks, reviewer)
 
     def test_a_failed_muxify_gives_the_approval_to_the_terminal(self):
         self.assertEqual(self.run_hook('{"half', status=1), "")

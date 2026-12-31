@@ -2936,7 +2936,10 @@ final class WorkspaceStore {
         reopenDormantTopicsAtLaunch()
         let agents = Agent.list(panes: snapshot.panes, windows: snapshot.windows, ordered: false)
         if self.agents != agents { self.agents = agents }
-        if panes != snapshot.panes { panes = snapshot.panes }
+        if panes != snapshot.panes {
+            AgentStatusChange.list(from: panes, to: snapshot.panes).forEach { Diagnostics.write($0.text) }
+            panes = snapshot.panes
+        }
         readSnapshotPending = false
         if topicSnapshotPending {
             topicSnapshotPending = false

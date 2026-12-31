@@ -77,7 +77,9 @@ public struct TmuxServer: Sendable {
     /// `snapshot()` with the caller's own way to run a tmux command on this server, such as the app's cancellable one.
     public func snapshot(using run: ([String]) throws -> String) throws -> TmuxSnapshot {
         do {
-            return try Tmux.readSnapshot(using: run)
+            var snapshot = try Tmux.readSnapshot(using: run)
+            CodexTurns.apply(to: &snapshot)
+            return snapshot
         } catch let error as TmuxError where error.indicatesNoSessions {
             return TmuxSnapshot(windows: [], clients: [], panes: [], lastWindowID: nil, serverRunning: !error.indicatesNoServer)
         } catch TmuxError.failed(let status, let stderr) {

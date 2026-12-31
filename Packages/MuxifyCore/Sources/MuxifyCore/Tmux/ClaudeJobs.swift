@@ -251,6 +251,7 @@ enum ClaudeJobs {
         let status = origin?.id == pane.agentConversation ? pane.agentStatus : ""
         pane.agent = AgentKind.claude.rawValue
         pane.agentStatus = report?.status == nil ? status : report?.statusMark ?? ""
+        if report?.status != nil { pane.agentEvent = report?.event ?? "" } else if status.isEmpty { pane.agentEvent = "" }
         pane.agentConversation = conversation.id
         pane.agentTranscript = conversation.transcript
         if pane.agentLauncher.isEmpty { pane.agentLauncher = report?.launcher ?? "" }
@@ -260,6 +261,7 @@ enum ClaudeJobs {
 
     private static func lose(_ pane: inout TmuxPane) {
         pane.agentStatus = ""
+        pane.agentEvent = ""
         pane.agentSendOff = .unknownConversation
     }
 }

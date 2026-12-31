@@ -162,8 +162,8 @@ install_claude() {
 	# Synchronous (no "async") so events stay in order.
 	claude_entries=$(jq -n --arg cmd "$claude_command" '
 		reduce ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
-			"PostToolUse", "Elicitation", "ElicitationResult", "Stop", "StopFailure",
-			"SessionEnd") as $event ({};
+			"PermissionDenied", "PostToolUse", "SubagentStop", "Elicitation", "ElicitationResult",
+			"Stop", "StopFailure", "Interrupt", "SessionEnd") as $event ({};
 			.[$event] =
 				(if $event == "PreToolUse" then {matcher: "AskUserQuestion|ExitPlanMode"} else {} end)
 				+ {hooks: [{type: "command", command: $cmd, timeout: 5}]})')
