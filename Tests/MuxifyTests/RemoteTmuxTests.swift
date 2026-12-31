@@ -190,6 +190,37 @@ final class RemoteTmuxTests: XCTestCase {
         }
     }
 
+    /// After its last Session ends, a tmux server still answers for a moment, with no Session. The report must say so:
+    /// with no report, Muxify takes the end for a detach. `exit-empty off` holds the server in that moment.
+    func testTheClosingReportSaysThatAServerWithNoSessionIsGone() throws {
+        let host = try TestRemoteHost()
+        defer { withExtendedLifetime(host) {} }
+        let fakeSSH = host.bin.appendingPathComponent("ssh")
+        try "#!/bin/sh\nfor arg do command=$arg; done\nexec /bin/sh -c \"$command\"\n".write(to: fakeSSH, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeSSH.path)
+        let ssh = try RemoteSSH(environment: RemoteEnvironment(name: "test", host: "unused", username: "unused"),
+                                temporaryDirectory: host.root.url, sshExecutable: fakeSSH.path)
+        _ = try host.raw(["new-session", "-d", "-s", "last", "/bin/sh"])
+        _ = try host.raw(["set-option", "-s", "exit-empty", "off"])
+        _ = try host.raw(["kill-session", "-t", "last"])
+        defer { _ = try? host.raw(["kill-server"]) }
+
+        let invocation = ssh.closingInvocation()
+        let closing = Process()
+        closing.executableURL = URL(fileURLWithPath: invocation.executable)
+        closing.arguments = invocation.arguments
+        closing.environment = host.environment
+        let output = Pipe()
+        closing.standardOutput = output
+        try closing.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        closing.waitUntilExit()
+
+        let snapshot = try XCTUnwrap(ssh.snapshot(reported: text), "no report: \(text)")
+        XCTAssertEqual(snapshot.windows.count, 0)
+        XCTAssertFalse(snapshot.serverRunning)
+    }
+
     func testClosingSessionsReportsSurvivorsAndOnlyStartASessionCreatesOne() throws {
         let host = try TestRemoteHost()
         defer { withExtendedLifetime(host) {} }
