@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# local_check.py 1 - a copy of muxify-dev/muxify-mobile scripts/local_check.py @ 999b01b; fix it there, then run scripts/ios-scripts update.
+# local_check.py 1 - a copy of muxify-dev/muxify-mobile scripts/local_check.py @ 44c372f; fix it there, then run scripts/shared-scripts update.
 """Runs a check on this Mac and posts its result to GitHub as a commit status of HEAD.
 
     python3 -I scripts/local_check.py <context> -- <command> [<argument>...]

@@ -81,7 +81,7 @@ test-scripts:
 
 # The macOS checks of a pull request: what CI's test and test-scripts jobs run on master, with their settings. It posts
 # the result to GitHub as the status local/macos of HEAD (scripts/local_check.py), so commit, rebase and push first.
-# That script is a copy from muxify-mobile: scripts/ios-scripts update local_check.py renews it.
+# That script is a copy from muxify-mobile: scripts/shared-scripts update local_check.py renews it.
 local-check:
 	MUXIFY_REQUIRE_TMUX=1 MUXIFY_TEST_TIME_SCALE=3 python3 -I scripts/local_check.py local/macos -- $(MAKE) test-release test
 
