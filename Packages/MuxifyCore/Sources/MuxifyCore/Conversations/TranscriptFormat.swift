@@ -378,7 +378,7 @@ enum TranscriptFormat {
         return Date(timeIntervalSince1970: timestamp / unitsPerSecond)
     }
 
-    private static func date(_ value: Any?) -> Date? {
+    static func date(_ value: Any?) -> Date? {
         guard let text = value as? String else { return nil }
         return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text)) ?? (try? Date.ISO8601FormatStyle().parse(text))
     }

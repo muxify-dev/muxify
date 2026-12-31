@@ -27,6 +27,8 @@ enum ChatSendBlock: Equatable {
     /// The Agent waits for an answer: an open Approval, or, while Approvals are not read, a dialog in its terminal, which
     /// its `blocked` Status tells. The text would go into that dialog.
     case approval
+    /// The Agent waits for an answer, and no card came for it: only its terminal takes the answer.
+    case approvalInTerminal
     /// The Agent's Chat Adapter cannot run now, with the reason that the head gives.
     case adapterFailure(String)
     /// The Pane shows something else than the conversation, which goes on, with the reason that the head gives.
@@ -47,6 +49,7 @@ enum ChatSendBlock: Equatable {
         case .agentEnded: "Agent ended"
         case .starting: "Agent is starting"
         case .approval: "Answer the Approval first"
+        case .approvalInTerminal: "The Approval is in the terminal · Answer in Terminal"
         case .adapterFailure(let failure): failure
         case .off(let reason): reason
         }
@@ -65,7 +68,7 @@ enum ChatSendStop: Error, Equatable {
     var reason: String {
         switch self {
         case .linkChanged: "the connection to the Environment changed"
-        case .blocked(.approval): "an Approval opened"
+        case .blocked(.approval), .blocked(.approvalInTerminal): "an Approval opened"
         case .blocked(.agentEnded): "the Agent ended"
         case .blocked(.starting): "the Agent is starting"
         case .blocked(.adapterFailure(ConversationFeed.lostConversation)): "the conversation moved"
@@ -292,6 +295,9 @@ final class ChatView {
     /// The Agent has been starting for `slowStart`, so the view says so and offers the Terminal View.
     private(set) var startIsSlow = false
     @ObservationIgnored private var slowStartTimer: Scheduled?
+    /// The Agent has been `blocked` with no card for `cardGrace`, so the Approval is in its terminal.
+    private var cardIsMissing = false
+    @ObservationIgnored private var cardTimer: Scheduled?
 
     @ObservationIgnored private var anchors: [String: ChatScrollAnchor] = [:]
     /// The Tool groups the user opened in each conversation, by the key of `anchorKey`.
@@ -363,6 +369,7 @@ final class ChatView {
         stack = stack.map { $0.continued(serial: nextSerial()) }
         startedAt = nil
         watchStart()
+        watchCard()
     }
 
     /// The Window's link, or what it serves, changed: subscribes each conversation again, asking only for the Entries after
@@ -404,6 +411,25 @@ final class ChatView {
         if startIsSlow != slow { startIsSlow = slow }
     }
 
+    /// How long the card of an Approval can come after the `blocked` Status, the phone's too.
+    static let cardGrace = Duration.seconds(2)
+
+    /// Turns `cardIsMissing` on once the Agent has been `blocked` with no card for `cardGrace`, and off when a card comes or
+    /// the Agent goes on. It runs again when the Pane's head changes.
+    private func watchCard() {
+        guard following, let head = stack[0].head, head.status == .blocked, head.approvals.isEmpty else {
+            cardTimer?.cancel()
+            cardTimer = nil
+            if cardIsMissing { cardIsMissing = false }
+            return
+        }
+        guard !cardIsMissing, cardTimer == nil else { return }
+        cardTimer = scheduler.after(Self.cardGrace) { [weak self] in
+            self?.cardTimer = nil
+            self?.cardIsMissing = true
+        }
+    }
+
     private func subscribe(_ conversation: ChatConversation) {
         guard following, let watcher else { return }
         let serial = conversation.serial
@@ -432,6 +458,7 @@ final class ChatView {
         stack[at] = conversation
         if at == 0 {
             watchStart()
+            watchCard()
             answering.formIntersection(conversation.approvals.map(\.id))
             takePending(in: conversation)
         }
@@ -521,9 +548,13 @@ final class ChatView {
         guard let agent = pane.head?.agent else { return nil }
         var line = agent.displayName
         if let status = pane.head?.status {
-            let since = ChatTiming.statusSince(status, entries: pane.entries, markers: pane.markers, turns: pane.turns)
-            let text = ChatTiming.since(since, now: now, clockOffset: pane.clockOffset, fallback: pane.statusReceivedAt)
-            line += " · \(status.rawValue) · \(text)"
+            line += " · \(status.rawValue) · "
+            if pane.head?.autoReview == true {
+                line += "Auto-review"
+            } else {
+                let since = ChatTiming.statusSince(status, entries: pane.entries, markers: pane.markers, turns: pane.turns)
+                line += ChatTiming.since(since, now: now, clockOffset: pane.clockOffset, fallback: pane.statusReceivedAt)
+            }
         }
         return ChatSubagents.words(active).map { line + " · " + $0 } ?? line
     }
@@ -625,7 +656,11 @@ final class ChatView {
         stack[0].head?.agent.map { "Message \($0.displayName)" } ?? "Message the Agent"
     }
 
-    var sendBlock: ChatSendBlock? { stack[0].headIsCurrent ? ChatSendBlock.of(stack[0].head) : .waiting }
+    var sendBlock: ChatSendBlock? {
+        guard stack[0].headIsCurrent else { return .waiting }
+        let block = ChatSendBlock.of(stack[0].head)
+        return block == .approval && cardIsMissing ? .approvalInTerminal : block
+    }
 
     /// Send is on while the rule lets it, no send is on its way, and the text is more than white space.
     var canSend: Bool {

@@ -24,10 +24,13 @@ public struct ConversationHead: Equatable, Sendable {
     public var starting: Bool
     /// Why the Pane takes no message for the conversation, which itself goes on. Unlike with `adapterFailure`, new Entries come.
     public var sendOff: String?
+    /// With the Status `working`: the Agent's own reviewer decides on a request now (Auto-review), and no person must answer.
+    public var autoReview: Bool
 
     public init(agent: AgentKind?, id: String?, count: Int, status: AgentStatus?, approvals: [String] = [], verbs: [AdapterVerb] = [],
                 adapterFailure: String? = nil, adapterRestarts: Bool = false, now: Date? = nil, starting: Bool = false,
-                sendOff: String? = nil) {
+                sendOff: String? = nil, autoReview: Bool = false) {
+        self.autoReview = autoReview
         self.starting = starting
         self.sendOff = sendOff
         self.verbs = verbs
@@ -699,6 +702,8 @@ public final class ConversationFeed: @unchecked Sendable {
             /// The Pane's phase is `starting`.
             var starting = false
             var sendOff: AgentSendOff?
+            /// `TmuxPane.agentReviews`.
+            var reviews = false
             /// `TmuxPane.agentStarted`.
             var started: Date?
         }
@@ -758,7 +763,7 @@ public final class ConversationFeed: @unchecked Sendable {
                     return Following(agent: start.kind, id: start.conversation, status: nil, recorded: "", starting: true)
                 case .running(let kind, let conversation):
                     return Following(agent: kind, id: conversation, status: AgentStatus(rawValue: pane.agentStatus), recorded: pane.agentTranscript,
-                                     sendOff: pane.agentSendOff, started: pane.agentStarted)
+                                     sendOff: pane.agentSendOff, reviews: pane.agentReviews, started: pane.agentStarted)
                 }
             }
         }
@@ -831,6 +836,7 @@ public final class ConversationFeed: @unchecked Sendable {
             let wasLost = conversationLost
             conversationLost = isConversationLost()
             if previous.status != wanted.status || previous.starting != wanted.starting || previous.sendOff != wanted.sendOff
+                || previous.reviews != wanted.reviews
                 || wasLost != conversationLost {
                 deliver([.head(head(count: count()))])
             }
@@ -858,7 +864,8 @@ public final class ConversationFeed: @unchecked Sendable {
             ConversationHead(agent: following?.agent, id: following?.id, count: count, status: following?.status,
                              approvals: approvals.map(\.approval.id) + questions.map(\.id),
                              adapterFailure: conversationLost ? ConversationFeed.lostConversation : nil, starting: following?.starting ?? false,
-                             sendOff: following?.sendOff == .agentList ? ConversationFeed.agentListShows : nil)
+                             sendOff: following?.sendOff == .agentList ? ConversationFeed.agentListShows : nil,
+                             autoReview: following?.reviews ?? false)
         }
 
         private func detach() {

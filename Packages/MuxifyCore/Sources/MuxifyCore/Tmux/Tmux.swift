@@ -184,6 +184,14 @@ public struct TmuxPane: Hashable {
     public var agentStarted: Date?
     /// Why a message typed into the Pane would not reach `agentConversation`. Not on the wire.
     public var agentSendOff: AgentSendOff?
+    /// What set `agentStatus`: the hook event that the Extension names, or the end of a turn in a Codex Transcript. Empty
+    /// from an Extension that names none.
+    public var agentEvent = ""
+    /// Codex's own reviewer decides on a request now (Auto-review), so the Agent works and no person must answer. Not on
+    /// the wire.
+    public var agentReviews = false
+    /// When Codex's last hook event came, until `CodexTurns.apply` has compared it. Not on the wire.
+    var agentReported: Date?
 
     /// The command and arguments of the Chat Adapter that the Agent names, or nil when the option is not a JSON array of
     /// non-empty strings. Muxify runs it with no shell and adds the conversation id as the last argument.
@@ -334,6 +342,7 @@ public enum Tmux {
     // Pane options an Agent's Extension writes (ADR 0004).
     public static let agentOption = "@muxify_agent"
     public static let agentStatusOption = "@muxify_agent_status"
+    public static let agentEventOption = "@muxify_agent_event"
     public static let agentConversationOption = "@muxify_agent_conversation"
     public static let agentTranscriptOption = "@muxify_agent_transcript"
     public static let agentLauncherOption = "@muxify_agent_launcher"
@@ -473,7 +482,7 @@ public enum Tmux {
             "#{pane_index}", "#{pane_active}", paneFolder, "#{pane_title}", "#{pane_tty}", "#{\(agentTranscriptOption)}",
             "#{\(agentLauncherOption)}", "#{\(resumeCommandOption)}", "#{\(resumePIDOption)}", "#{\(agentAdapterOption)}",
             "#{\(agentStartingOption)}",
-            "#{\(pendingStartOption)}", "#{\(agentStartedOption)}",
+            "#{\(pendingStartOption)}", "#{\(agentStartedOption)}", "#{\(agentEventOption)}",
         ].joined(separator: s) + lineEnd
 
         return [
@@ -533,7 +542,7 @@ public enum Tmux {
                     agent: f[4], agentStatus: f[5], unread: f[6] == "1", agentConversation: field(7), agentTranscript: field(13), tty: field(12),
                     agentLauncher: field(14), resumeCommand: field(15), resumePID: field(16).trimmingCharacters(in: .whitespaces),
                     agentAdapter: field(17), agentStarting: field(18), pendingStart: field(19),
-                    agentStarted: Double(field(20)).map(Date.init(timeIntervalSince1970:))
+                    agentStarted: Double(field(20)).map(Date.init(timeIntervalSince1970:)), agentEvent: field(21)
                 ))
             } else if f.first == "S", f.count >= 2 {
                 serverID = f[1]

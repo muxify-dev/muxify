@@ -86,6 +86,14 @@ final class CodexReportsTests: XCTestCase {
         XCTAssertEqual(snapshot.panes.map(\.agentStatus), ["working", "done"])
     }
 
+    func testTheEventAndAReviewInProgressReachThePane() {
+        let json = #"{"version":1,"conversation":"\#(first)","status":"working","event":"PermissionRequest","at":1800000000.5,"review":true}"#
+        let shown = Tmux.parseSnapshot([pane("%1", conversation: first), "D" + Tmux.separator + json].joined(separator: "\n")).panes[0]
+        XCTAssertEqual(shown.agentEvent, "PermissionRequest")
+        XCTAssertTrue(shown.agentReviews)
+        XCTAssertEqual(shown.agentReported, Date(timeIntervalSince1970: 1_800_000_000.5))
+    }
+
     func testPaneOptionTranscriptIsRead() {
         let row = ["P", "%1", "@1", "claude", "claude", "done", "0", "c-1", "0", "1", "/work", "title", "/dev/ttys001", "/t/c-1.jsonl"]
             .joined(separator: Tmux.separator)

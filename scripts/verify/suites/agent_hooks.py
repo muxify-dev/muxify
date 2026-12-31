@@ -351,6 +351,8 @@ trust_level = "trusted"
         record = wait(working_report, lambda: 'The real Codex daemon did not run the Extension for its prompt\n'
                       + self.s.tmux('capture-pane', '-p', '-t', self.panes[0]))
         transcript = pathlib.Path(record.pop('transcript'))
+        self.assertIsInstance(record.pop('at'), float)
+        self.assertIn(record.pop('event'), ('UserPromptSubmit', 'PreToolUse', 'PostToolUse'))
         self.assertEqual(record, dict(version=1, conversation=self.conversations[0], status='working'))
         self.assertTrue(transcript.is_file() and transcript.name.endswith('-'+self.conversations[0]+'.jsonl'), transcript)
         self.assertTrue(transcript.resolve().is_relative_to(self.codex_home.resolve()), transcript)

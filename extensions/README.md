@@ -30,6 +30,8 @@ Claude Code, OpenCode and Pi write these tmux pane options on the Agent's own Pa
 | `@muxify_agent_status`| `working`, `blocked`, `done` or `failed`; unset = no Status yet |
 | `@muxify_agent_launcher` | The command that started the Agent, from `MUXIFY_AGENT_LAUNCHER`; empty when the Agent ran as itself |
 | `@muxify_agent_started` | Claude Code only: when the conversation started or resumed in this Pane, in seconds since 1970 |
+| `@muxify_agent_event` | Claude Code only: the hook event that set the Status |
+| `@muxify_agent_askers` | Claude Code only: the sub-agents that wait for a person, after the Status of the main conversation |
 
 - The Claude Code Extension also makes the Agent's Window follow the title of the
   conversation: it sets `automatic-rename-format` on the Window, and tmux renames
@@ -228,24 +230,36 @@ opens the popover by itself.
 
 `claude/muxify-status.sh` is a POSIX `sh` script that handles every hook event.
 Claude Code passes the event as JSON on stdin; the script reads
-`hook_event_name` with `jq`, ignores payloads carrying an `agent_id` (they come
-from subagents, so only the main conversation drives the Status), prints
-nothing and always exits 0.
+`hook_event_name` with `jq`, prints nothing and always exits 0. A payload with an
+`agent_id` comes from a sub-agent, see [Sub-agents](#sub-agents).
 
 | Hook event                                        | Status                          |
 | ------------------------------------------------- | ------------------------------- |
 | `SessionStart`                                    | sets the Agent and conversation id       |
 | `UserPromptSubmit`, `PostToolUse`, `ElicitationResult` | working                    |
+| `PermissionDenied` (auto mode denied a tool)      | working                         |
 | `PermissionRequest`, `Elicitation`                | blocked                         |
 | `PreToolUse` (`AskUserQuestion`, `ExitPlanMode`)  | blocked                         |
-| `Stop`                                            | done                            |
+| `Stop`, `Interrupt`                               | done                            |
 | `StopFailure`                                     | failed                          |
-| `SessionEnd`                                      | unsets all three options             |
+| `SessionEnd`                                      | unsets all the options               |
 | anything else                                     | nothing                         |
 
-Known gap: Claude Code fires no hook when you press Esc to interrupt a turn or
-deny a permission prompt, so the Status keeps its last value (working or
-blocked) until the next event, such as your next prompt.
+`@muxify_agent_event` holds the event that set the Status, for the Diagnostics
+log ([ADR 0081](../docs/adr/0081-diagnostics-is-off-until-the-config-turns-it-on.md)).
+
+Known gap: Claude Code fires no hook when you deny a permission prompt and the
+turn goes on, so the Status stays blocked until the next event.
+
+### Sub-agents
+
+An Agent is blocked also while one of its sub-agents waits for a person. The
+sub-agent's `PermissionRequest` makes it blocked. The same sub-agent's
+`PostToolUse`, `PermissionDenied` or `SubagentStop` gives it back the Status of
+the main conversation. It stays blocked while another sub-agent waits, and while
+the main conversation uses its own tools. A new prompt and the end of the turn
+forget the sub-agents. `@muxify_agent_askers` keeps who waits. All other events
+of a sub-agent change nothing.
 
 ### Background sessions
 
@@ -261,6 +275,8 @@ atomic rename to `$HOME/.local/state/muxify/claude/<job>.json`:
 | `conversation`, `transcript` | As the pane options above |
 | `status` | The Status of the table above, or `null` before the first turn |
 | `launcher` | `MUXIFY_AGENT_LAUNCHER` of the first Claude Code that started the daemon |
+| `event` | The event that set the Status |
+| `askers` | The sub-agents that wait for a person, when one does |
 
 `SessionEnd` removes the report. After `/clear` the job goes on with another
 conversation, so that `SessionEnd` keeps the report until the next
@@ -320,13 +336,21 @@ to load this setting. Run `/hooks` in Codex and trust the Muxify entries.
 A project or profile that overrides `tui.terminal_title` must also include
 `thread-id`.
 
-`codex/muxify-status.sh` receives JSON on stdin. It ignores subagent events and
-invalid conversation IDs. It writes one small JSON report, by atomic rename,
+`codex/muxify-status.sh` receives JSON on stdin. It ignores invalid conversation
+IDs. It writes one small JSON report, by atomic rename,
 to `$HOME/.local/state/muxify/codex/<conversation-id>.json`. This fixed location
 is independent of `CODEX_HOME` and `XDG_STATE_HOME`, which can differ between
-the daemon and the app. Reports contain only a version, conversation ID,
-Status and, when the payload has one, `transcript`: the path of the Transcript
-file (`transcript_path`). The key is optional, so the version stays 1.
+the daemon and the app. A report has these keys. All but the first three are
+optional, so the version stays 1.
+
+| Key | Value |
+| --- | --- |
+| `version`, `conversation`, `status` | `1`, the conversation ID and the Status |
+| `transcript` | The path of the Transcript file (`transcript_path`) |
+| `event`, `at` | The event that set the Status, and the time of the last event |
+| `review` | `true` after a `PermissionRequest` that Codex's own reviewer answers |
+| `askers`, `own` | The sub-agents that wait for a person, and the Status of the main conversation |
+
 The Extension needs no tmux environment and writes no tmux options.
 
 | Hook event | Status |
@@ -335,8 +359,22 @@ The Extension needs no tmux environment and writes no tmux options.
 | `UserPromptSubmit`, `PostToolUse` | working |
 | `PreToolUse`, tool `request_user_input` | blocked |
 | `PreToolUse`, any other tool | working |
-| `PermissionRequest` | blocked |
+| `PermissionRequest` | blocked, or working under Auto-review |
 | `Stop`, `Interrupt` | done |
+
+**Auto-review.** With `approvals_reviewer = "auto_review"`, Codex asks its own
+reviewer, so no person must answer and the Agent is working. The payload does not
+name the reviewer. The hook reads it from the last `turn_context` record of the
+Transcript. With the approval policy `untrusted` Codex still asks you, so the
+Agent is blocked.
+
+**Sub-agents.** The rule is the one of [Claude Code](#sub-agents). The next
+`PreToolUse` or `PostToolUse` of the sub-agent ends its wait.
+
+**The end of a turn.** Codex runs no `Stop` hook after some turns, for example
+when a command removed the conversation's folder. Muxify also reads the end of the
+Transcript. A `task_complete` or `turn_aborted` record that is newer than `at`
+makes a working or blocked Agent done.
 
 Muxify detects a foreground `codex` command even before its first report.
 A report supplies Status and the full conversation ID only when it matches the
@@ -356,6 +394,9 @@ the payload. While the hook waits, the Codex terminal shows "Running hooks" and
 no dialog: the terminal is blocked. A Terminal View of that Pane then shows
 "Approval open in the Chat View · Answer here". "Answer here" makes the hook
 return with no decision, and Codex shows its own dialog.
+
+Under Auto-review the hook returns at once with no decision, so no card shows and
+Codex's own reviewer decides.
 
 The Chat View can allow or deny a command. Codex takes no changed input and no
 "Always allow" from a hook. A `request_user_input` question is shown read-only,
@@ -377,6 +418,9 @@ Known gaps:
 
 - Codex has no turn-failure hook, so it cannot report failed Status.
 - After approval, Status changes from blocked to working at `PostToolUse`.
+- A managed `requirements.toml` can make Codex ask a person for a request also
+  under Auto-review. The Agent then shows working, and the request is only in
+  its terminal.
 - Before a matching report arrives, the Agent has no Status or full conversation ID.
 - Identity matching depends on Codex's terminal title format. This is verified
   against Codex 0.162.1. A changed format requires a matching parser update.

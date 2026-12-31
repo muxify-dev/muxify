@@ -949,6 +949,7 @@ extension ConversationHead: Codable {
         case adapterFailure = "adapter_failure"
         case adapterRestarts = "adapter_restarts"
         case sendOff = "send_off"
+        case autoReview = "auto_review"
     }
 
     public init(from decoder: Decoder) throws {
@@ -962,7 +963,8 @@ extension ConversationHead: Codable {
                   adapterRestarts: try values.decodeIfPresent(Bool.self, forKey: .adapterRestarts) ?? false,
                   now: ConversationWireTime.parse(try values.decodeIfPresent(String.self, forKey: .now)),
                   starting: try values.decodeIfPresent(Bool.self, forKey: .starting) ?? false,
-                  sendOff: try values.decodeIfPresent(String.self, forKey: .sendOff))
+                  sendOff: try values.decodeIfPresent(String.self, forKey: .sendOff),
+                  autoReview: try values.decodeIfPresent(Bool.self, forKey: .autoReview) ?? false)
     }
 
     /// `agent`, `id` and `status` are `null` when they are none, so a client can tell "none" from a key that an older
@@ -980,6 +982,7 @@ extension ConversationHead: Codable {
         if adapterRestarts { try values.encode(true, forKey: .adapterRestarts) }
         if starting { try values.encode(true, forKey: .starting) }
         try values.encodeIfPresent(sendOff, forKey: .sendOff)
+        if autoReview { try values.encode(true, forKey: .autoReview) }
     }
 }
 

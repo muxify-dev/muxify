@@ -19,10 +19,19 @@
 # as the hook timeout. After it, Codex ends the hook and shows its dialog.
 timeout=600
 
+payload=$(cat)
+
+# Under Auto-review Codex asks its own reviewer once this hook gives no decision, so no person must answer
+# (docs/adr/0110). The status hook reads the Transcript the same way.
+transcript=$(printf '%s' "$payload" | jq -r '.transcript_path | strings' 2>/dev/null)
+if [ -f "$transcript" ] && [ "$(LC_ALL=C grep -F '"type":"turn_context"' "$transcript" 2>/dev/null | tail -n 1 |
+	jq -r '.payload | .approvals_reviewer == "auto_review" and .approval_policy != "untrusted"' 2>/dev/null)" = true ]; then
+	exit 0
+fi
+
 # An older muxify takes only `--agent claude`: it refuses codex as a usage
 # error, exit 2, before it reads the payload. The next muxify, such as the
 # app's own, then gets the payload. Any other result is the answer.
-payload=$(cat)
 for muxify in "$(command -v muxify 2>/dev/null)" "$HOME/.local/bin/muxify" /Applications/Muxify.app/Contents/Resources/bin/muxify; do
 	[ -n "$muxify" ] && [ -x "$muxify" ] || continue
 	decision=$(printf '%s\n' "$payload" | "$muxify" agent approval --agent codex --timeout "$timeout" 2>/dev/null)

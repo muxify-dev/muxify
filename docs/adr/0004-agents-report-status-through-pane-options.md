@@ -39,3 +39,26 @@ before its connection closes. No report contains a socket path or Pane ID.
 that every TUI for the conversation has closed. The current Pane command
 controls Agent lifetime. Normal polls read only current conversation prefixes,
 so old reports do not increase the set of files read on each poll.
+
+## Blocked means that a person must answer now
+
+Decided on 2026-12-31. Codex and Claude Code run the `PermissionRequest` hook
+also when no person must answer, or end a turn with no hook. The Status was then
+blocked for a long time while nothing waited for the user.
+
+- **Auto-review is working.** Codex's own reviewer answers the request. The hook
+  reads `approvals_reviewer` from the last `turn_context` of the Transcript,
+  because the payload does not have it. The conversation head has `auto_review`
+  while the review is in progress, and the Chat View shows it in its Status line.
+- **A turn that ended in the Transcript is done.** Codex can end a turn with no
+  `Stop` hook. The report has the time of its last event, and a newer
+  `task_complete` or `turn_aborted` record replaces the Status. Only the machine
+  that has the Transcript can do this, so its Host does it.
+- **A sub-agent that waits for a person makes its Agent blocked.** The person
+  must answer it, and the Approval card shows it already.
+- **The event that set the Status travels with it** (`@muxify_agent_event`, and
+  `event` in a report), so the Diagnostics log can say why a Status changed.
+
+A person can still have to answer under Auto-review, when a managed
+`requirements.toml` demands it for a command. The hook cannot see that, and the
+Agent shows working. We accept this gap: no machine in use has such a file.

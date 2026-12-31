@@ -108,6 +108,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// `TmuxSnapshot.agentFiles` of the last read, and their fingerprints then.
     private var agentFiles: [String] = []
     private var agentFileStates: [String] = []
+    /// The Transcripts of the last read whose end can change a Status (`CodexTurns`), with their fingerprints and ends.
+    private var codexTurns: [String: (file: String, ends: CodexTurns.Ends)] = [:]
     private var ownClient: ViewCommandExecutor.Client?
     private var rememberedServerID: String?
     private var rememberedWindows: [TmuxWindow] = []
@@ -520,6 +522,10 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         codexReports = codexReportFiles()
         agentFiles = snapshot.agentFiles
         agentFileStates = agentFiles.map(Self.fingerprint)
+        codexTurns = Dictionary(uniqueKeysWithValues: CodexTurns.watched(in: snapshot).map { path in
+            // The fingerprint comes first, so a write between the two is a change for the next tick.
+            (path, (Self.fingerprint(path), CodexTurns.ends(of: path)))
+        })
         ownClient = clientMarker.flatMap { marker in
             snapshot.serverRunning ? (try? run(["show-option", "-sqv", marker])).flatMap { ClientMarker.client($0, in: snapshot.clients) } : nil
         }
@@ -663,7 +669,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         if ticks % wholeReadTicks == 1 { forgetEndedTerminals() }
         if topics.changeToken() != token { readTopics(then: nil) }
         let reportsChanged = !codexPrefixes.isEmpty && codexReportFiles() != codexReports
-            || agentFiles.map(Self.fingerprint) != agentFileStates
+            || agentFiles.map(Self.fingerprint) != agentFileStates || codexTurnsChanged()
         let mayAttach = client == nil && ticks % Self.ticksPerAttachCheck == 0
             && (serverRunning || FileManager.default.fileExists(atPath: server.socketPath))
         // Writing the Client marker makes no notification, so it is looked for until it names a Client.
@@ -680,6 +686,19 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         return names.filter { name in codexPrefixes.contains { name.hasPrefix($0) } }.sorted().map { name in
             name + " " + Self.fingerprint(folder + "/" + name)
         }
+    }
+
+    /// Whether a turn or a review ended or started in a Transcript since the last read. A Transcript grows with each step
+    /// of a turn, which alone is no reason for a read of tmux.
+    private func codexTurnsChanged() -> Bool {
+        for (path, last) in codexTurns {
+            let file = Self.fingerprint(path)
+            guard file != last.file else { continue }
+            let ends = CodexTurns.ends(of: path)
+            guard ends == last.ends else { return true }
+            codexTurns[path] = (file, ends)
+        }
+        return false
     }
 
     private static func fingerprint(_ path: String) -> String {

@@ -327,7 +327,7 @@ A coding-agent CLI (Claude Code, Codex, OpenCode or Pi) running in a Pane, which
 _Avoid_: bot, assistant, agent session
 
 **Status**:
-What an Agent is doing: working (a turn is running), blocked (waiting for the user to answer a permission prompt or question), done (the last turn ended, including by Esc) or failed (the last turn ended with an error). An Agent that has not run a turn yet has no Status.
+What an Agent is doing: working (a turn is running), blocked (a person must answer a permission prompt or question now, also one of a sub-agent; a request that the Agent's own reviewer answers is working), done (the last turn ended, including by Esc) or failed (the last turn ended with an error). An Agent that has not run a turn yet has no Status.
 _Avoid_: state, idle
 
 **Agent Start**:
