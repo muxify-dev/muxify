@@ -51,6 +51,17 @@ final class OpenConfigTests: XCTestCase {
         app.palette.press("config-" + machine)
     }
 
+    /// The App Window on Hetzner, at the editor of its Config, and connected. The Location goes there before the first
+    /// read of the visit connects the App Window, and until then "Open Config on…" blocks Hetzner's row, so a press of it
+    /// does nothing.
+    private func goToHetznersConfig(_ app: AppHarness, _ other: OtherEnvironment) async {
+        openConfigOn(app, "Hetzner")
+        await app.until("the App Window did not go to Hetzner and connect") {
+            app.store.activeEnvironment == self.hetzner && app.store.selectedWindowID == other.tmux.windows.last?.id
+                && app.store.isConnected
+        }
+    }
+
     // MARK: The names
 
     func testACommandNameEndsWithAnEllipsisExactlyWhenItOpensAStep() {
@@ -138,10 +149,7 @@ final class OpenConfigTests: XCTestCase {
 
     func testOpenConfigOnTheHostOfTheAppWindowThatRefusesTheWindowSaysSo() async throws {
         let (app, other) = try await twoEnvironments()
-        openConfigOn(app, "Hetzner")
-        await app.until("the App Window did not go to Hetzner") {
-            app.store.activeEnvironment == self.hetzner && app.store.selectedWindowID == other.tmux.windows.last?.id
-        }
+        await goToHetznersConfig(app, other)
         other.link.interceptsView = { _ in throw TmuxError.failed(status: 1, stderr: "create window failed") }
         openConfigOn(app, "Hetzner")
         await app.until("no alert") { !app.alerts.isEmpty }
@@ -158,14 +166,6 @@ final class OpenConfigTests: XCTestCase {
         XCTAssertEqual(app.alerts, ["Could not open the Config of Hetzner: The editor on Hetzner closed at once. "
             + "Check $VISUAL and $EDITOR there."])
         XCTAssertNil(app.store.activeEnvironment)
-    }
-
-    /// The App Window on Hetzner, at the editor of its Config.
-    private func goToHetznersConfig(_ app: AppHarness, _ other: OtherEnvironment) async {
-        openConfigOn(app, "Hetzner")
-        await app.until("the App Window did not go to Hetzner") {
-            app.store.activeEnvironment == self.hetzner && app.store.selectedWindowID == other.tmux.windows.last?.id
-        }
     }
 
     func testAnEditorThatClosesAtOnceOnTheHostOfTheAppWindowSaysSo() async throws {
@@ -273,10 +273,7 @@ final class OpenConfigTests: XCTestCase {
 
     func testOpenConfigOpensLocalsWhileTheAppWindowIsOnAHostBesideIt() async throws {
         let (app, other) = try await twoEnvironments()
-        openConfigOn(app, "Hetzner")
-        await app.until("the App Window did not go to Hetzner") {
-            app.store.activeEnvironment == self.hetzner && app.store.selectedWindowID == other.tmux.windows.last?.id
-        }
+        await goToHetznersConfig(app, other)
         app.palette.run("Open Config")
         XCTAssertEqual(app.editedFiles, [app.configPath])
         XCTAssertEqual(editorWindows(other.link).count, 1, "Open Config made a Window on the Host")
@@ -284,10 +281,7 @@ final class OpenConfigTests: XCTestCase {
 
     func testOpenConfigWithOnlyAHostShownOpensThatHosts() async throws {
         let (app, other) = try await twoEnvironments()
-        openConfigOn(app, "Hetzner")
-        await app.until("the App Window did not go to Hetzner") {
-            app.store.activeEnvironment == self.hetzner && app.store.selectedWindowID == other.tmux.windows.last?.id
-        }
+        await goToHetznersConfig(app, other)
         app.hide(nil)
         await app.until("Local is still shown") { app.store.paletteMachines.count == 1 }
         app.palette.run("Open Config")
