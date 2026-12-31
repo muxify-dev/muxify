@@ -1466,7 +1466,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
         await eventually("the watcher holds the conversation") { folders.isWatched(conversation) }
 
         let payload = try JSONEncoder().encode(ClaudeApprovalsTests.payload())
-        let hook = try XCTUnwrap(ApprovalHook(agent: .claude, payload: payload, timeout: 600, folders: folders, ledger: paths))
+        let hook = try XCTUnwrap(ApprovalHook(agent: .claude, payload: payload, timeout: 600, folders: folders, ledger: paths,
+                                              joinLimit: longerThanEveryWait))
         let result = ApprovalRendezvousTests.start(hook)
         await eventually("the approval item") { received.heads.last?.approvals == [hook.id] }
         let answer = ApprovalAnswer(request: RequestID(UUID().uuidString.lowercased())!, approval: hook.id, option: "allow")
