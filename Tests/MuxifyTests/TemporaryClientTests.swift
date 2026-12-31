@@ -184,7 +184,9 @@ final class TemporaryClientTests: NativePanesTestCase {
         // The test's window is on no screen, where Ghostty stops drawing.
         view.setVisible(true)
         await eventually("no text in the picture") { view.showsText }
-        XCTAssertTrue(screen(view).contains("[0/0]"), "a picture before tmux drew: \(screen(view))")
+        // tmux can draw the Window once before it runs copy-mode, so its status line is the sign, and not "[0/0]".
+        let text = screen(view).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        XCTAssertTrue(text.contains("[work]"), "a picture before tmux drew: \(text.debugDescription)")
         scheduler.advance(by: .milliseconds(10))
         XCTAssertEqual(view.alphaValue, 1, "the Client has its picture and does not show")
     }
