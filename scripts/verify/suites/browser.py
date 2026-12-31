@@ -263,6 +263,8 @@ class Browser(unittest.TestCase):
         self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', window)
         wait(lambda: 'needle 300' in self.s.tmux('capture-pane', '-p', '-t', pane), 'the Pane did not print its output')
         self.s.show(window)
+        # The App Window can still draw the Window of the check before, which has a Browser and maybe no Terminal.
+        self.wait_panels({'sidebar', 'terminal'}, 'the Window with no Browser')
         self.give_focus('Focus Terminal')
         self.s.act('action', 'terminal-panel', 'Find in Pane')
         self.s.wait_rows(lambda rs: self.s.has('terminal-find-field', rs), 'Find in Pane did not show the find bar')

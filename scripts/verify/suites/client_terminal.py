@@ -171,9 +171,10 @@ class ClientTerminal(unittest.TestCase):
     def muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started(self):
         sandbox = self.sandbox
         # Before the bundled CLI, libghostty gave the tmux client Contents/MacOS in PATH. A client that is
-        # not attached gives its PATH to the Pane that new-session makes, and APFS ignores case.
+        # not attached gives its PATH to the Pane that new-session makes, and APFS ignores case. The shell reads no
+        # startup file, because the user's ~/.profile can take that folder out of PATH.
         app_executables = str(sandbox.app/'Contents/MacOS')
-        sandbox.tmux('new-session', '-d', '-s', 'older-build', '-c', str(sandbox.root),
+        sandbox.tmux('new-session', '-d', '-s', 'older-build', '-c', str(sandbox.root), '/bin/zsh -f',
                      env=dict(PATH='/usr/bin:/bin:' + app_executables))
         self.addCleanup(sandbox.tmux, 'kill-session', '-t', 'older-build')
         pane = sandbox.tmux('display-message', '-p', '-t', 'older-build:', '#{pane_id}')
