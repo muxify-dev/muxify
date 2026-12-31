@@ -8,6 +8,7 @@ final class FakePaneSource: PaneSource {
     var onMasterReady: () -> Void = {}
     var onReconnect: () -> Void = {}
     var onEvent: (PaneSourceEvent) -> Void = { _ in }
+    let name = "Fake"
     var onRecord: (PaneID, PaneRecorder.Event) -> Void = { _, _ in }
     var text: Result<String, PaneRecordingError> = .success("")
     var clientName: String? = "client-1"
