@@ -40,7 +40,7 @@ import re
 import subprocess
 import unittest
 
-from scripts.verify.sandbox import Sandbox, frame, wait, e2e
+from scripts.verify.sandbox import Sandbox, frame, wait, e2e, known_flake
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -921,6 +921,15 @@ class InterfaceFontSize(unittest.TestCase):
         ])
 
     @e2e('drawing:font-size')
+    @known_flake(
+        symptom=r'a click on git-row-change:\S+ does not select it at (12|18)',
+        cause='The click on the row of the Git View gets lost, although the row stands still and the driver pressed it '
+              '(issue #465). A second click works.',
+        certainty='guess',
+        remedy='Check that the diff changes no Git View code, no takesFirstClick and no click of TestDriver, then let the '
+               'rerun decide. A check that fails again in the rerun is a regression.',
+        reruns=1,
+        seen='2026-12-31 run 20261231-191531-57dbde')
     def test_at_12_and_18_keys_scrolling_and_a_click_pick_the_row_drawn_there(self):
         self.run_rows([
             ('the Git View\'s Changes', self.git_view_keys_scrolling_and_click),
