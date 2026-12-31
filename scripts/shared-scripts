@@ -1,0 +1,99 @@
+#!/bin/bash
+# shared-scripts 3 - the original is muxify-dev/muxify-mobile scripts/shared-scripts; fix it there, then copy it.
+#
+# Keeps the copies of the shared scripts in this repo the same as their originals in muxify-dev/muxify-mobile.
+#
+#   scripts/shared-scripts check     says which copies are missing or differ from the original, and which .mk file the
+#                                    Makefile does not include; exit 1 when it finds one
+#   scripts/shared-scripts update    adds the missing copies and writes the newest originals over the others; read
+#                                    `git diff` before you commit. It never edits the Makefile: it says what to include.
+#
+# Both take file names, for a repo that wants only those: scripts/shared-scripts update local_check.py. This script
+# itself always counts.
+#
+# To start in a new repo, copy this file into scripts/, then run update.
+# SHARED_SCRIPTS_FROM=<folder> takes the originals from a clone's scripts/ folder, and not from GitHub.
+
+set -o pipefail
+
+cd "$(dirname "$0")" || exit 1
+REPO=muxify-dev/muxify-mobile
+FILES=(ios-install ios-install.mk ios-testflight ios-testflight.mk local_check.py shared-scripts)
+TMP=$(mktemp -d) || exit 2
+trap 'rm -rf "$TMP"' EXIT
+
+say() { printf '%s\n' "$*" >&2; }
+
+# The original of one file, on stdout. All files come from one commit.
+original() {
+  if [ -n "$SHARED_SCRIPTS_FROM" ]; then cat "$SHARED_SCRIPTS_FROM/$1"
+  else curl -fsS "https://raw.githubusercontent.com/$REPO/$COMMIT/scripts/$1"; fi
+}
+
+# From git and not from the API of GitHub, which wants a token behind some gateways and counts calls without one.
+newest_commit() {
+  if [ -n "$SHARED_SCRIPTS_FROM" ]; then git -C "$SHARED_SCRIPTS_FROM" rev-parse HEAD
+  else git ls-remote "https://github.com/$REPO" refs/heads/master | cut -f1; fi
+}
+
+# The second line of a script says where it comes from, so a copy differs from its original there.
+as_copy() {
+  sed "2s|^# \([a-z_.-]*\) \([0-9]*\) - .*|# \1 \2 - a copy of $REPO scripts/\1 @ ${COMMIT:0:7}; fix it there, then run scripts/shared-scripts update.|"
+}
+without_origin() { sed '2s/^# [a-z_.-]* [0-9]* - .*//' "$1"; }
+
+# Writes the original in $TMP over the copy, or adds it.
+write_copy() {
+  as_copy <"$TMP/$1" >"$TMP/$1.copy" || exit 2
+  case "$1" in *.mk) ;; *) chmod 755 "$TMP/$1.copy" ;; esac
+  # A new file in place of the old one: bash still reads this very script from the old one.
+  mv "$TMP/$1.copy" "$1" || exit 2
+  say "$1 is now the original of ${COMMIT:0:7}."
+}
+
+same() { [ -e "$1" ] && cmp -s <(without_origin "$1") <(without_origin "$TMP/$1"); }
+
+read_original() { original "$1" >"$TMP/$1" || { say "shared-scripts: could not read $1 of $REPO."; exit 2; }; }
+
+main() {
+  local command=$1 file wanted old=0
+  case "$command" in check | update) ;; *) say "Use scripts/shared-scripts check, or update."; exit 2 ;; esac
+  shift
+  COMMIT=$(newest_commit) && [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { say "shared-scripts: could not read the newest commit of $REPO."; exit 2; }
+
+  # Only the newest shared-scripts knows every shared file, so update renews it first and starts it again.
+  read_original shared-scripts
+  if [ "$command" = update ] && ! same shared-scripts; then
+    write_copy shared-scripts
+    rm -rf "$TMP"
+    exec ./shared-scripts update "$@"
+  fi
+  if [ $# -gt 0 ]; then
+    for wanted; do
+      [[ " ${FILES[*]} " == *" $wanted "* ]] || { say "shared-scripts: there is no shared file $wanted."; exit 2; }
+    done
+    FILES=("$@" shared-scripts)
+  fi
+
+  # Read every original first, so that a lost connection changes nothing more.
+  for file in "${FILES[@]}"; do read_original "$file"; done
+  for file in "${FILES[@]}"; do
+    if same "$file"; then
+      say "$file is the same as the original."
+      continue
+    fi
+    old=1
+    if [ "$command" = update ]; then write_copy "$file"
+    elif [ -e "$file" ]; then say "$file differs from the original."
+    else say "$file is missing. Run scripts/shared-scripts update to add it."; fi
+  done
+  for file in "${FILES[@]}"; do
+    case "$file" in *.mk) ;; *) continue ;; esac
+    grep -qsE "^-?include (.* )?scripts/$file( |\$)" ../Makefile && continue
+    old=1
+    say "The Makefile does not have this line yet: include scripts/$file"
+  done
+  [ "$command" = update ] || exit "$old"
+}
+
+main "$@"
