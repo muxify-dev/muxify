@@ -5594,6 +5594,38 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         runOnCurrentPane { pane, _ in .selectLayout(target: pane) }
     }
 
+    var canSavePaneRecording: Bool { PaneRecorder.isOn && (terminal as? NativePanes)?.activePane != nil }
+
+    /// Writes the recording of the active Pane to files, and says where they are.
+    func savePaneRecording(to files: PaneRecordingFiles = Diagnostics.recordings) {
+        guard canSavePaneRecording, let panes = terminal as? NativePanes else { return }
+        let info = Bundle.main.infoDictionary
+        let app = "Muxify \(info?["CFBundleShortVersionString"] as? String ?? "-") (\(info?["CFBundleVersion"] as? String ?? "-"))"
+        panes.recording { recording in
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let saved = Result { try files.save(recording, app: app) }
+                let same = recording.sameText
+                await MainActor.run { self?.showSaved(saved, sameText: same) }
+            }
+        }
+    }
+
+    private func showSaved(_ saved: Result<URL, any Error>, sameText: Bool?) {
+        switch saved {
+        case .success(let folder):
+            let title = switch sameText {
+            case true: "Saved. The Pane has the same text as tmux"
+            case false: "Saved. The Pane has other text than tmux"
+            case nil: "Saved, without the text of tmux"
+            }
+            pills.show(Pill(.explanation, title: title, value: (folder.path as NSString).abbreviatingWithTildeInPath))
+        case .failure(let error):
+            let reason = (error as? PaneRecordingError)?.reason ?? error.localizedDescription
+            Diagnostics.report("cannot save the Pane recording: \(reason)")
+            pills.show(Pill(.explanation, title: "The Pane recording is not saved", value: reason))
+        }
+    }
+
     func ghosttyGotoTab(_ tab: Int32) {
         switch tab {
         case GHOSTTY_GOTO_TAB_PREVIOUS.rawValue: step(.window, .previous)

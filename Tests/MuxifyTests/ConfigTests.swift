@@ -36,6 +36,7 @@ final class ConfigTests: XCTestCase {
             (["browser", "history"], \.browser.history, true, true),
             (["diagnostics", "enabled"], \.diagnostics.enabled, false, true),
             (["diagnostics", "display_links"], \.diagnostics.displayLinks, false, true),
+            (["diagnostics", "record_panes"], \.diagnostics.recordPanes, false, true),
             (["chat_view", "open_agents"], \.chatView.opensAgents, false, true),
             (["ui", "focus_marker"], \.focusMarker, false, false),
             (["ui", "native_panes"], \.nativePanes, true, false),

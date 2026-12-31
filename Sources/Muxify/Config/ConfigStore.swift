@@ -115,7 +115,7 @@ final class ConfigStore {
         loaded.update(with: Config.load(path: path, read: read))
         // Before the problems, so they reach the diagnostics log too.
         if appliesAppSettings {
-            Diagnostics.setEnabled(config.diagnostics.enabled, displayLinks: config.diagnostics.displayLinks)
+            Diagnostics.setEnabled(config.diagnostics)
         }
         for problem in loaded.problems { Diagnostics.report("config: \(problem)") }
         if appliesAppSettings {

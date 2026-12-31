@@ -108,6 +108,29 @@ final class NativeWindowStoreTests: NativePanesTestCase {
         await eventually("the Sidebar did not follow tmux") { self.app.store.board.activeTopic == .topic("first") }
     }
 
+    func testSavePaneRecordingShowsOnlyWhilePanesAreRecordedAndSaysWhereTheFilesAre() async throws {
+        defer { PaneRecorder.setOn(false) }
+        panes = try XCTUnwrap(app.store.terminal as? NativePanes)
+        let size = try XCTUnwrap(source.sizes.last)
+        let pane = try XCTUnwrap(PaneID(rawValue: "%1"))
+        source.onEvent(.layout(try XCTUnwrap(WindowLayout("0000,\(size.columns)x\(size.rows),0,0,1")), zoomed: nil, active: pane))
+        XCTAssertFalse(app.store.palette.commands.contains(.savePaneRecording))
+        PaneRecorder.setOn(true)
+        XCTAssertTrue(app.store.palette.commands.contains(.savePaneRecording))
+
+        source.text = .success("other")
+        source.onEvent(.screen(pane, Data("\u{1b}cshown".utf8)))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("recordings-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        app.store.savePaneRecording(to: PaneRecordingFiles(folder: folder))
+        await eventually("no Pill") { self.app.store.pills.shown != nil }
+        let saved = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+        XCTAssertEqual(app.store.pills.shown?.title, "Saved. The Pane has other text than tmux")
+        XCTAssertTrue(app.store.pills.shown?.value.hasSuffix(saved.lastPathComponent) == true)
+        XCTAssertEqual(try String(contentsOf: saved.appendingPathComponent("ghostty.txt"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), "shown")
+    }
+
     func testAConfigChangeFadesTheInactivePanesOfAnOpenTerminal() async throws {
         let terminal = try XCTUnwrap(app.store.terminal as? NativePanes)
         panes = terminal

@@ -54,9 +54,11 @@ final class TerminalSurfaceView: NSView {
         return Unmanaged<TerminalSurfaceView>.fromOpaque(userdata).takeUnretainedValue()
     }
 
-    init?(io: SurfaceIO, delegate: GhosttyRuntimeDelegate, scheduler: any Scheduler = SystemScheduler.shared) {
+    /// `recorder` gets the bytes that an `.app` Surface gives to Ghostty.
+    init?(io: SurfaceIO, delegate: GhosttyRuntimeDelegate, scheduler: any Scheduler = SystemScheduler.shared,
+          recorder: PaneRecorder? = nil) {
         self.scheduler = scheduler
-        bytes = if case .app(let onInput) = io { SurfaceBytes(onInput: onInput) } else { nil }
+        bytes = if case .app(let onInput) = io { SurfaceBytes(recorder: recorder, onInput: onInput) } else { nil }
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         self.delegate = delegate
         guard let app = GhosttyRuntime.shared.app else { return nil }
@@ -141,6 +143,25 @@ final class TerminalSurfaceView: NSView {
                 ghostty_surface_draw(surface)
                 drawn()
             }
+        }
+    }
+
+    /// The text of the screen, wherever the user scrolled, once an `.app` Surface has read all that it got before.
+    func readScreen(_ answer: @escaping @MainActor (String) -> Void) {
+        bytes?.afterOutput { [weak self] in
+            guard let surface = self?.surface else { return }
+            func corner(_ coord: ghostty_point_coord_e) -> ghostty_point_s {
+                ghostty_point_s(tag: GHOSTTY_POINT_ACTIVE, coord: coord, x: 0, y: 0)
+            }
+            let all = ghostty_selection_s(top_left: corner(GHOSTTY_POINT_COORD_TOP_LEFT),
+                                          bottom_right: corner(GHOSTTY_POINT_COORD_BOTTOM_RIGHT), rectangle: false)
+            var text = ghostty_text_s()
+            // Ghostty gives no text for an empty screen.
+            guard ghostty_surface_read_text(surface, all, &text) else { return answer("") }
+            defer { ghostty_surface_free_text(surface, &text) }
+            answer(text.text.map {
+                String(decoding: UnsafeRawBufferPointer(start: $0, count: Int(text.text_len)), as: UTF8.self)
+            } ?? "")
         }
     }
 

@@ -33,14 +33,19 @@ enum Diagnostics {
             .appendingPathComponent("Logs/Muxify", isDirectory: true)
     }()
 
-    /// Follows the Config's `diagnostics.enabled` and `diagnostics.display_links`, at launch and on each reload of
-    /// the Config. The display-link probe runs only while both are true.
-    static func setEnabled(_ enabled: Bool, displayLinks: Bool) {
+    /// Follows the Config's `diagnostics` section, at launch and on each reload of the Config. The display-link probe
+    /// and the Pane recorders run only while `enabled` is true too.
+    static func setEnabled(_ config: Config.Diagnostics) {
         defer { configured = true }
-        guard enabled else { return stop() }
+        PaneRecorder.setOn(config.enabled && config.recordPanes)
+        // Also while Diagnostics is off: a saved recording can hold secrets, so it goes after its week all the same.
+        DispatchQueue.global(qos: .utility).async { recordings.prune() }
+        guard config.enabled else { return stop() }
         start()
-        if displayLinks, log.withLock({ $0 }) != nil { DisplayLinkProbe.start() } else { DisplayLinkProbe.stop() }
+        if config.displayLinks, log.withLock({ $0 }) != nil { DisplayLinkProbe.start() } else { DisplayLinkProbe.stop() }
     }
+
+    static var recordings: PaneRecordingFiles { PaneRecordingFiles(folder: folder.appendingPathComponent("panes", isDirectory: true)) }
 
     private static func start() {
         guard log.withLock({ $0 }) == nil else { return }

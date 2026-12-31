@@ -19,6 +19,7 @@ final class TmuxPaneSource: PaneSource {
     var onMasterReady: () -> Void = {}
     var onReconnect: () -> Void = {}
     var onEvent: (PaneSourceEvent) -> Void = { _ in }
+    var onRecord: (PaneID, PaneRecorder.Event) -> Void = { _, _ in }
 
     /// The tmux command line for some arguments, on this Mac or over SSH.
     private let invocation: ([String]) throws -> CommandInvocation
@@ -379,6 +380,15 @@ final class TmuxPaneSource: PaneSource {
         // The alternate screen of a program, such as an editor, has no older lines, but tmux keeps those from before it.
         let all = "#{||:#{==:#{history_size},0},#{&&:#{!=:#{alternate_on},1},#{e|<=:#{history_size},\(Self.historyLines)}}}"
         request(["display-message -p -t \(pane.rawValue) '\(all)'"]) { answer($0.first.map { $0.ok && Self.text($0.lines) == "1" } ?? false) }
+    }
+
+    func readText(of pane: PaneID, _ answer: @escaping (Result<String, PaneRecordingError>) -> Void) {
+        guard isUp else { return answer(.failure(PaneRecordingError(reason: "the link to tmux is down"))) }
+        request(["capture-pane -p -J -t \(pane.rawValue)"]) { replies in
+            guard let reply = replies.first else { return answer(.failure(PaneRecordingError(reason: "tmux gave no answer"))) }
+            let text = Self.text(reply.lines)
+            answer(reply.ok ? .success(text) : .failure(PaneRecordingError(reason: text)))
+        }
     }
 
     func openScreen(for command: String) -> ScreenClient? {
@@ -759,6 +769,7 @@ final class TmuxPaneSource: PaneSource {
         for message in messages where token == clients && client != nil {
             switch message {
             case .output(let pane, let data):
+                onRecord(pane, .tmux(data))
                 stepScreens(.output(pane, data))
             case .reply(_, let ok, let lines):
                 guard let request = requests.first else { continue }
@@ -781,6 +792,7 @@ final class TmuxPaneSource: PaneSource {
                 active = pane
                 if let shown, shown.layout.panes.contains(where: { $0.id == pane }) { apply(shown.layout, zoomed: shown.zoomed != nil) }
             case .paused(let pane):
+                onRecord(pane, .paused)
                 stepScreens(.paused(pane))
             case .exit(let reason):
                 // tmux ends a Client with no reason when it means to, as for a detach or the last Session's end. A
@@ -997,7 +1009,10 @@ final class TmuxPaneSource: PaneSource {
                 emit(.layout(layout, zoomed: zoomed, active: pane))
             case .capture(let read):
                 // Output that comes after the captures is not in them, so the screen must be there before it.
-                request(read.commands, expected: read.commands.count) { [weak self] replies in self?.stepScreens(.reply(read, replies)) }
+                request(read.commands, expected: read.commands.count) { [weak self] replies in
+                    self?.onRecord(read.pane, .read(replies.map { Data($0.lines.joined(separator: Data("\n".utf8))) }))
+                    self?.stepScreens(.reply(read, replies))
+                }
             case .screen(let pane, let data):
                 emit(.screen(pane, data))
             case .output(let pane, let data):

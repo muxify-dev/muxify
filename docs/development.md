@@ -185,6 +185,7 @@ save the file, with no restart.
 diagnostics:
   enabled: true         # off by default
   display_links: true   # off by default
+  record_panes: true    # off by default
 ```
 
 The app then writes to `~/Library/Logs/Muxify/`:
@@ -407,6 +408,40 @@ parts' sum and the slowest part, which the open waits on before every tab has
 drawn; and `status` beside them. The two later reads are in neither sum. Its timings are for a Release build, as the Git View's targets are,
 while `make build` is Debug.
 It only reads: it writes nothing to a repository and starts no tmux.
+
+### Pane recordings
+
+When a native Pane shows wrong text, a Pane recording tells who made the fault.
+Set `diagnostics.record_panes: true` before the fault happens. The app then
+keeps the last 5 minutes of each Pane on the screen in memory, at most 8 MB a
+Pane. A Pane that leaves the screen, as on a Window switch, loses its
+recording. While the fault shows, run **Save Pane Recording**. It writes a
+folder for the active Pane in `~/Library/Logs/Muxify/panes/`, which only you
+can read and which Muxify deletes after a week (ADR 0159):
+
+- `recording.jsonl`: one event a line, with `ms` from the first one. `tmux` is
+  output from tmux, `read` the answers to a read of the whole screen, and
+  `ghostty` the bytes that Ghostty got. `paused` is a pause of the output by
+  tmux, `resized` a new size, and `key` a typed key, without which key. Bytes
+  are in base64.
+- `tmux.txt` and `ghostty.txt`: the text that each one has of the screen, read
+  at the same point of the output.
+- `picture.png`: the Pane as the App Window shows it.
+- `info.json`: `same_text` compares the two texts. When `has_screen` is true,
+  some `ghostty` bytes start with a full reset, `ESC c`. A new terminal of the
+  same size that gets the bytes from there on shows the same screen.
+
+Read them in this order:
+
+| What you find | Where the fault is |
+| --- | --- |
+| `tmux.txt` has the wrong text | The program, or tmux |
+| `ghostty` bytes differ from the `tmux` ones | Muxify |
+| The bytes are right and `ghostty.txt` is wrong | Ghostty, or a wrong size |
+| `ghostty.txt` is right and `picture.png` is wrong | The drawing of the picture |
+
+Muxify itself takes a program's title out of the `tmux` bytes, and drops the
+output that comes before the answer to a `read`, since the screen has it.
 
 ## Releases and Tip Builds
 

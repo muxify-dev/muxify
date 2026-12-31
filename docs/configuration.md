@@ -1927,7 +1927,13 @@ diagnostics:
   enabled: true
   # The display-link probe: a line for each AppKit animation.
   display_links: false
+  # Keep the last minutes of each native Pane in memory, for Save Pane Recording.
+  record_panes: false
 ```
+
+With `record_panes: true`, the Command **Save Pane Recording** saves what the
+active Pane got and showed, to find out why a Pane draws wrong text. A saved
+recording holds all that the Pane showed, which can include secrets.
 
 `enabled: false` turns it off. It applies when you save the Config, with no
 restart.

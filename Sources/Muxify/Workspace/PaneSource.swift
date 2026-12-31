@@ -8,6 +8,8 @@ protocol PaneSource: AnyObject {
     /// What this Host's tmux lacks. Known from the first `.layout` on.
     var limits: PaneSourceLimits { get }
     var onEvent: (PaneSourceEvent) -> Void { get set }
+    /// Gets what the source reads of a Pane, before anything acts on it.
+    var onRecord: (PaneID, PaneRecorder.Event) -> Void { get set }
     /// The SSH master can carry other channels before the control Client attaches.
     var onMasterReady: () -> Void { get set }
     var onReconnect: () -> Void { get set }
@@ -30,6 +32,8 @@ protocol PaneSource: AnyObject {
     var clientName: String? { get }
     /// Whether the screen that a Pane shows now came with all the lines that tmux keeps of it.
     func gaveAllLines(of pane: PaneID, _ answer: @escaping (Bool) -> Void)
+    /// The text that tmux has of the Pane's screen. It comes after the `.output` of all that is in it, and before the rest.
+    func readText(of pane: PaneID, _ answer: @escaping (Result<String, PaneRecordingError>) -> Void)
     /// Whether a program in a Pane may write the clipboard.
     var programsMayCopy: Bool { get }
     /// Asks tmux for `columns` or `rows` of a Pane. A `.layout` follows.

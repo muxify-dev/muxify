@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyKit
 import MuxifyCore
 import SwiftUI
 
@@ -10,6 +11,7 @@ final class NativePanes: NSView, Terminal {
     /// A Surface has its own padding, so this cuts it to the Pane's cells, and neighbours do not cover each other.
     private final class Holder: NSView {
         let surface: TerminalSurfaceView
+        let recorder: PaneRecorder
         let animation: PaneLoading.Sequence
         private var picture = PanePicture(limit: NativePanes.switchLimit)
         var generation: Int { picture.generation }
@@ -81,13 +83,32 @@ final class NativePanes: NSView, Terminal {
             surface.setAccessibilityIdentifier(visible ? "native-pane" : "")
         }
 
+        /// Its layers, with a cover or a fade that is over the Surface.
+        func png() -> Data? {
+            let scale = window?.backingScaleFactor ?? 2
+            guard let layer, let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale), pixelsHigh: Int(bounds.height * scale),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0), let context = NSGraphicsContext(bitmapImageRep: bitmap)?.cgContext
+            else { return nil }
+            context.scaleBy(x: scale, y: scale)
+            // `render` draws the layer of a flipped view upside down.
+            if isFlipped {
+                context.translateBy(x: 0, y: bounds.height)
+                context.scaleBy(x: 1, y: -1)
+            }
+            layer.render(in: context)
+            return bitmap.representation(using: .png, properties: [:])
+        }
+
         func dispose() {
             expiry?.cancel()
             surface.close()
             removeFromSuperview()
         }
 
-        init(_ surface: TerminalSurfaceView, animation: PaneLoading.Sequence) {
+        init(_ surface: TerminalSurfaceView, recorder: PaneRecorder, animation: PaneLoading.Sequence) {
+            self.recorder = recorder
             self.animation = animation
             self.surface = surface
             super.init(frame: .zero)
@@ -256,6 +277,7 @@ final class NativePanes: NSView, Terminal {
         addSubview(ruler)
         ruler.frame = bounds
         source.onEvent = { [weak self] in self?.handle($0) }
+        source.onRecord = { [weak self] pane, event in self?.holders[pane]?.recorder.record(event) }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke),
                                                          name: NSWorkspace.didWakeNotification, object: nil)
     }
@@ -293,6 +315,21 @@ final class NativePanes: NSView, Terminal {
         }
     }
 
+    /// The active Pane's recording, with what tmux and Ghostty have on the screen at the same point of the output. No
+    /// answer comes when the Pane goes away first.
+    func recording(_ answer: @escaping (PaneRecording) -> Void) {
+        guard let pane = activePane, let holder = holders[pane] else { return }
+        // The picture first: it is what the user saw.
+        let picture = holder.png()
+        source.readText(of: pane) { [weak holder] text in
+            holder?.surface.readScreen { [weak holder] screen in
+                guard let holder, let size = holder.surface.surface.map(ghostty_surface_size) else { return }
+                answer(PaneRecording(pane: pane.rawValue, entries: holder.recorder.entries, tmux: text, ghostty: screen,
+                                     columns: Int(size.columns), rows: Int(size.rows), picture: picture))
+            }
+        }
+    }
+
     func takeFocus() {
         let target = phase == .staging || activeSurface == nil ? ruler : activeSurface
         window?.makeFirstResponder(screen?.view ?? target ?? self)
@@ -314,6 +351,7 @@ final class NativePanes: NSView, Terminal {
         dropped.removeAll()
         endScreen()
         source.onEvent = { _ in }
+        source.onRecord = { _, _ in }
         source.close()
         holders.values.forEach { $0.dispose() }
         ruler.close()
@@ -594,13 +632,17 @@ final class NativePanes: NSView, Terminal {
 
     private func makeHolder(_ pane: PaneID) -> Holder? {
         let source = source
+        let recorder = PaneRecorder()
         var report = SurfaceReport()
         guard let delegate = runtimeDelegate,
               let surface = TerminalSurfaceView(io: .app(onInput: { data in
                   for input in report.inputs(data) { source.send(input, to: pane) }
-              }), delegate: delegate, scheduler: scheduler)
+              }), delegate: delegate, scheduler: scheduler, recorder: recorder)
         else { return nil }
-        surface.typed = { source.send($0, to: pane) }
+        surface.typed = {
+            recorder.record(.key)
+            source.send($0, to: pane)
+        }
         surface.programsMayCopy = { source.programsMayCopy }
         surface.userActed = { [weak self] event in
             guard let self, event.type == .leftMouseDown, activePane != pane else { return }
@@ -615,7 +657,7 @@ final class NativePanes: NSView, Terminal {
         surface.setAccessibilityRole(.group)
         surface.setAccessibilityIdentifier("native-pane")
         fontKeys.forEach { surface.keyDown(with: $0) }
-        return Holder(surface, animation: animation)
+        return Holder(surface, recorder: recorder, animation: animation)
     }
 
     /// The Surfaces have one font size, as one Terminal does: a binding that changed it on one runs on the others.
