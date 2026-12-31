@@ -14,6 +14,7 @@ final class FakePaneSource: PaneSource {
     var clientName: String? = "client-1"
     var programsMayCopy = false
     var gaveAllLines = true
+    var screenClient: ScreenClient?
     /// What was asked of the source, in order, without the sizes.
     private(set) var asked: [String] = []
     private(set) var sizes: [(window: WindowID?, columns: Int, rows: Int)] = []
@@ -47,7 +48,7 @@ final class FakePaneSource: PaneSource {
     }
     func gaveAllLines(of pane: PaneID, _ answer: @escaping (Bool) -> Void) { answer(gaveAllLines) }
     func readText(of pane: PaneID, _ answer: @escaping (Result<String, PaneRecordingError>) -> Void) { answer(text) }
-    func openScreen(for command: String) -> ScreenClient? { nil }
+    func openScreen(for command: String) -> ScreenClient? { screenClient }
     func screenClosed() {}
     func checkScreen() {}
     func didWake() { asked.append("wake") }

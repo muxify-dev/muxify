@@ -348,3 +348,37 @@ index c29009a..1f09f7d 100644
          }
      }
  
+diff --git a/src/termio/Exec.zig b/src/termio/Exec.zig
+index 0162917..2d4cb78 100644
+--- a/src/termio/Exec.zig
++++ b/src/termio/Exec.zig
+@@ -1859,19 +1859,6 @@ fn execCommand(
+             break :darwin;
+         };
+ 
+-        const hush = if (passwd.home) |home| hush: {
+-            var dir = std.Io.Dir.openDirAbsolute(global.io(), home, .{}) catch |err| {
+-                log.warn(
+-                    "failed to open home dir, not checking for hushlogin err={}",
+-                    .{err},
+-                );
+-                break :hush false;
+-            };
+-            defer dir.close(global.io());
+-
+-            break :hush if (dir.access(global.io(), ".hushlogin", .{})) true else |_| false;
+-        } else false;
+-
+         // If we made it this far we're going to start building
+         // the actual command.
+         var args: std.ArrayList([:0]const u8) = try .initCapacity(
+@@ -1930,7 +1917,8 @@ fn execCommand(
+         //
+         // Awesome.
+         try args.append(alloc, "/usr/bin/login");
+-        if (hush) try args.append(alloc, "-q");
++        // Muxify: always quiet, so that "Last login" does not show before tmux draws.
++        try args.append(alloc, "-q");
+         try args.append(alloc, "-flp");
+         try args.append(alloc, username);
+ 

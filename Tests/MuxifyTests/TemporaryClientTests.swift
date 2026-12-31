@@ -1,3 +1,4 @@
+import IOSurface
 import XCTest
 @testable import MuxifyCore
 import MuxifyTestSupport
@@ -34,16 +35,16 @@ final class TemporaryClientTests: NativePanesTestCase {
         if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 
-    private func attach(marker: String? = nil) async throws {
+    private func attach(marker: String? = nil, scheduler: any Scheduler = SystemScheduler.shared) async throws {
         source = TmuxPaneSource(invocation: server.invocation, marker: marker)
-        try show(source, window: window)
+        try show(source, window: window, scheduler: scheduler)
         await eventually("no Pane") { !self.surfaces.isEmpty && self.source.clientName != nil }
     }
 
     /// Types `F5`, which `command` is bound to, and waits for the temporary Client.
-    private func open(_ command: [String]) async throws -> TerminalSurfaceView {
+    private func open(_ command: [String], scheduler: any Scheduler = SystemScheduler.shared) async throws -> TerminalSurfaceView {
         try server.run(["bind-key", "-n", "F5"] + command)
-        try await attach()
+        try await attach(scheduler: scheduler)
         // The source reads the bindings before it shows the Window.
         press(surfaces[0], keyCode: 96, characters: "\u{F708}", modifiers: [.function])
         await eventually("no temporary Client") { self.panes.screen != nil }
@@ -171,6 +172,64 @@ final class TemporaryClientTests: NativePanesTestCase {
         await waitForTheEnd("the end of copy mode left the Client")
         await eventually("the key after copy mode got lost: \(paneText)") { self.paneText.contains("x") }
         XCTAssertFalse(paneText.contains("q"), paneText)
+    }
+
+    /// The Client covers every Pane, so it must not show before it has tmux's screen: an empty one is a blink.
+    func testTheClientIsClearUntilItHasDrawnTheScreen() async throws {
+        // The Client looks at its picture only when this clock moves.
+        let scheduler = VirtualScheduler()
+        let view = try await open(["copy-mode"], scheduler: scheduler)
+        XCTAssertEqual(view.alphaValue, 0, "an empty Client covers the Panes")
+
+        // The test's window is on no screen, where Ghostty stops drawing.
+        view.setVisible(true)
+        await eventually("no text in the picture") { view.showsText }
+        // tmux can draw the Window once before it runs copy-mode, so its status line is the sign, and not "[0/0]".
+        let text = screen(view).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        XCTAssertTrue(text.contains("[work]"), "a picture before tmux drew: \(text.debugDescription)")
+        scheduler.advance(by: .milliseconds(10))
+        XCTAssertEqual(view.alphaValue, 1, "the Client has its picture and does not show")
+    }
+
+    func testAClientThatDrawsNothingShowsAfterTheLimit() async throws {
+        let scheduler = VirtualScheduler()
+        let source = FakePaneSource()
+        source.screenClient = ScreenClient(invocation: CommandInvocation(executable: "/bin/cat", arguments: []), takesKeys: true)
+        try show(source, window: nil, scheduler: scheduler)
+        source.onEvent(.screenCommand("", pane: try XCTUnwrap(PaneID(rawValue: "%1"))))
+        let view = try XCTUnwrap(panes.screen?.view)
+
+        scheduler.advance(by: TemporaryClient.textLimit - .milliseconds(100))
+        XCTAssertEqual(view.alphaValue, 0)
+        scheduler.advance(by: .milliseconds(200))
+        XCTAssertEqual(view.alphaValue, 1)
+    }
+
+    func testAPictureOfAreasAndACursorShowsNoText() throws {
+        let cell = (width: 16, height: 32)
+        let area = CGRect(x: 4, y: 68, width: 796, height: 512)
+        XCTAssertFalse(try picture([]).showsText(cell: cell), "an empty picture")
+        XCTAssertFalse(try picture([area, CGRect(x: 4, y: 4, width: 16, height: 32)]).showsText(cell: cell), "a block cursor")
+        let hollow = [CGRect(x: 500, y: 4, width: 2, height: 32), CGRect(x: 514, y: 4, width: 2, height: 32)]
+        XCTAssertFalse(try picture([area] + hollow).showsText(cell: cell), "the cursor without Focus")
+        // As short as "[0/0]", which copy mode draws over an empty Pane.
+        let glyphs = (0..<5).map { CGRect(x: 720 + $0 * 16, y: 8, width: 4, height: 24) }
+        XCTAssertTrue(try picture([area] + glyphs).showsText(cell: cell), "five characters")
+    }
+
+    /// A picture of 800x640 pixels in one colour, with `areas` in another.
+    private func picture(_ areas: [CGRect]) throws -> IOSurfaceRef {
+        let surface = try XCTUnwrap(IOSurfaceCreate([kIOSurfaceWidth: 800, kIOSurfaceHeight: 640, kIOSurfaceBytesPerElement: 4,
+                                                     kIOSurfacePixelFormat: 0x4247_5241] as CFDictionary))
+        IOSurfaceLock(surface, [], nil)
+        defer { IOSurfaceUnlock(surface, [], nil) }
+        for y in 0..<640 {
+            for x in 0..<800 {
+                let colour: UInt32 = areas.contains { $0.contains(CGPoint(x: x, y: y)) } ? 0xFF89_982E : 0xFFFC_F6E5
+                IOSurfaceGetBaseAddress(surface).storeBytes(of: colour, toByteOffset: y * IOSurfaceGetBytesPerRow(surface) + x * 4, as: UInt32.self)
+            }
+        }
+        return surface
     }
 
     func testTheClientFollowsTheModeOfTheActivePane() async throws {
