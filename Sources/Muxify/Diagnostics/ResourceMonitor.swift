@@ -75,6 +75,7 @@ enum ResourceMonitor {
         let memory = Double(footprint()) / 1_048_576, threads = threadCount(), input = minuteInput, bodies = minuteBodies
         minuteInput = InputCounts()
         minuteBodies = BodyCounts()
+        let panes = PaneRecorder.takeMinute()
         // What was moving is the main thread's state, read there once a minute.
         DispatchQueue.main.async {
             let moving = MainActor.assumeIsolated { Diagnostics.movingState() }
@@ -83,6 +84,7 @@ enum ResourceMonitor {
             let record = ended.record(memoryMB: memory, threads: threads, openFiles: files, input: input, bodies: bodies,
                                       moving: moving)
             Diagnostics.write(record.record)
+            panes.forEach { Diagnostics.write($0) }
         }
     }
 

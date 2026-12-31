@@ -8,6 +8,8 @@ protocol PaneSource: AnyObject {
     /// What this Host's tmux lacks. Known from the first `.layout` on.
     var limits: PaneSourceLimits { get }
     var onEvent: (PaneSourceEvent) -> Void { get set }
+    /// The Environment's name, for the Diagnostics log.
+    var name: String { get }
     /// Gets what the source reads of a Pane, before anything acts on it.
     var onRecord: (PaneID, PaneRecorder.Event) -> Void { get set }
     /// The SSH master can carry other channels before the control Client attaches.

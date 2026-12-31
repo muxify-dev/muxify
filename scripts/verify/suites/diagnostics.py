@@ -4,6 +4,7 @@ the Git View (docs/development.md). This suite proves only that the app writes t
 `muxify diagnostics summary`. Swift tests prove what each record holds (DiagnosticsRecordTests, BurstTests,
 SampleDigestTests, DiagnosticsSummaryTests)."""
 
+import os
 import re
 import subprocess
 import time
@@ -185,6 +186,10 @@ class Diagnostics(unittest.TestCase):
         self.assertNotEqual('none', fields['bodies'], fields)
         # The Sandbox's server is the app's only Local server, so it is the one the tmux group reads.
         self.assertGreater(float(fields['mem.tmux']), 0, fields)
+        # Each Pane's numbers follow the minute: the shell's prompt is on its screen since the launch.
+        if os.environ.get('MUXIFY_VERIFY_NATIVE_PANES') != '0':
+            pane = wait(lambda: records(self.logs, 'pane'), 'no pane record in %s' % self.logs, 10)[0]
+            self.assertGreater(int(pane['reads']), 0, pane)
         # absence: an app that copies the system log does so in the seconds after a minute record.
         time.sleep(scaled(10))
         self.assertNotIn(SYSTEM_ERROR, self.s.log_text(), 'the Diagnostics log holds a copy of a system error')

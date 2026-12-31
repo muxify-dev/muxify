@@ -18,7 +18,7 @@ final class SurfaceBytes: @unchecked Sendable {
     /// Guards what follows it.
     private let condition = NSCondition()
     /// `sized` marks a screen, which waits until the terminal has the view's grid.
-    private var waiting: [(bytes: Data, sized: Bool, done: @MainActor () -> Void)] = []
+    private var waiting: [(bytes: Data, sized: Bool, since: TimeInterval, done: @MainActor () -> Void)] = []
     /// The grid that the view asked Ghostty for, and the one that the terminal last reported.
     private var asked: Grid?
     private var reported: Grid?
@@ -73,7 +73,7 @@ final class SurfaceBytes: @unchecked Sendable {
     func write(_ bytes: Data, sized: Bool = false, done: @escaping @MainActor () -> Void = {}) {
         condition.lock()
         if !closed, !bytes.isEmpty {
-            waiting.append((bytes, sized, done))
+            waiting.append((bytes, sized, recorder?.now() ?? 0, done))
             backlog += bytes.count
             condition.broadcast()
         }
@@ -85,7 +85,7 @@ final class SurfaceBytes: @unchecked Sendable {
     func afterOutput(_ done: @escaping @MainActor () -> Void) {
         condition.lock()
         if !closed {
-            waiting.append((Data(), false, done))
+            waiting.append((Data(), false, recorder?.now() ?? 0, done))
             condition.broadcast()
         }
         condition.unlock()
@@ -154,6 +154,7 @@ final class SurfaceBytes: @unchecked Sendable {
                 if !closed { backlog -= slice.count }
                 condition.broadcast()
             }
+            if !bytes.isEmpty { recorder?.ghosttyRead(since: next.since) }
             DispatchQueue.main.async { [self] in
                 // Only the main thread sets `closed`, so it reads it without the lock.
                 if !closed { next.done() }

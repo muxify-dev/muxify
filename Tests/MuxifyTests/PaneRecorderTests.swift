@@ -4,7 +4,37 @@ import XCTest
 @testable import MuxifyCore
 
 final class PaneRecorderTests: XCTestCase {
-    override func tearDown() { PaneRecorder.setOn(false) }
+    override func tearDown() {
+        PaneRecorder.setOn(false)
+        PaneRecorder.setCounts(false)
+    }
+
+    func testItCountsWithNoRecordingAndKeepsTheNumbersOfASurfaceThatClosed() {
+        PaneRecorder.setOn(false)
+        let time = Time()
+        let name = PaneRecorder.Name(environment: "A Host", pane: "%7")
+        let idle = PaneRecorder(name: PaneRecorder.Name(environment: "A Host", pane: "%8"))
+        var recorder = PaneRecorder(name: name, now: { time.value })
+        recorder.record(.key)
+        XCTAssertEqual(PaneRecorder.takeMinute(), [], "it counts only while Diagnostics is on")
+
+        PaneRecorder.setCounts(true)
+        recorder.record(.key)
+        time.value = 0.25
+        recorder.record(.tmux(Data("secret".utf8)))
+        // A Window switch makes a new Surface for the same Pane.
+        recorder = PaneRecorder(name: name, now: { time.value })
+        recorder.record(.read([Data("secret".utf8)]))
+        recorder.record(.paused)
+        time.value = 0.75
+        recorder.ghosttyRead(since: 0.25)
+        XCTAssertEqual(PaneRecorder.takeMinute().map(\.text), [
+            "pane environment=A_Host pane=%7 bytes=6 outputs=1 reads=1 pauses=1 wait_ms.max=500.0 echoes=1 echo_ms.p50=250.0 echo_ms.max=250.0",
+        ])
+        XCTAssertEqual(PaneRecorder.takeMinute(), [], "each minute starts from zero")
+        XCTAssertEqual(recorder.entries, [], "to count keeps nothing of the Pane")
+        withExtendedLifetime(idle) {}
+    }
 
     func testItRecordsOnlyWhileItIsOnAndForgetsAllWhenItGoesOff() {
         PaneRecorder.setOn(false)
@@ -177,6 +207,24 @@ final class PaneRecordingTests: NativePanesTestCase {
         again.readScreen { text = $0 }
         await eventually("the played recording did not end") { text != nil }
         XCTAssertEqual(text, recording.ghostty)
+    }
+
+    func testARealPaneHasItsNumbers() async throws {
+        PaneRecorder.setOn(false)
+        PaneRecorder.setCounts(true)
+        defer { PaneRecorder.setCounts(false) }
+        let surface = try await start("echo ready; exec cat", until: "ready")
+        press(surface, keyCode: 7, characters: "x")
+        await eventually("tmux did not echo the key") { self.screen(surface).contains("ready\nx") }
+        let records = PaneRecorder.takeMinute()
+        let record = try XCTUnwrap(records.first)
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(record["environment"], "Local")
+        XCTAssertEqual(record["pane"], "%0")
+        XCTAssertGreaterThanOrEqual(record["reads"].flatMap(Int.init) ?? 0, 1)
+        XCTAssertGreaterThanOrEqual(record["bytes"].flatMap(Int.init) ?? 0, 1)
+        XCTAssertGreaterThan(record["wait_ms.max"].flatMap(Double.init) ?? 0, 0)
+        XCTAssertEqual(record["echoes"], "1")
     }
 
     func testTextThatTmuxDoesNotHaveIsSeenAndIsInTheBytesForGhostty() async throws {

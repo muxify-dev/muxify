@@ -632,7 +632,7 @@ final class NativePanes: NSView, Terminal {
 
     private func makeHolder(_ pane: PaneID) -> Holder? {
         let source = source
-        let recorder = PaneRecorder()
+        let recorder = PaneRecorder(name: PaneRecorder.Name(environment: source.name, pane: pane.rawValue))
         var report = SurfaceReport()
         guard let delegate = runtimeDelegate,
               let surface = TerminalSurfaceView(io: .app(onInput: { data in

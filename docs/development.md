@@ -196,7 +196,8 @@ The app then writes to `~/Library/Logs/Muxify/`:
   CPU reports macOS wrote for the app since the newest day file was last
   written; each freeze of the main thread over a second; a `minute` record
   each minute, a `burst` record for each Burst and `digest` records for each
-  sample, and `git_view` records that time the Git View (below); Muxify's own
+  sample, `git_view` records that time the Git View, and a `pane` record each
+  minute for each native Pane in use (below); Muxify's own
   messages; and the app, window, Space, screen and sleep changes. It does
   not hold the errors that macOS and its frameworks, such as WebKit, log for
   the app: `log show` has them (below).
@@ -205,7 +206,7 @@ The app then writes to `~/Library/Logs/Muxify/`:
   and replacement of a Client, each answer that came late, and each failed read
   of a Pane or Window. They hold no Pane content and no keys.
 - A record is one line that a program can read: the timestamp, a kind word
-  (`minute`, `burst`, `freeze`, `digest`, `git_view` or `limit`), then
+  (`minute`, `burst`, `freeze`, `digest`, `git_view`, `pane` or `limit`), then
   space-separated `key=value` fields. A value holds no spaces, a list is
   comma-separated, and a pair in a list is `name:value`, split at its last
   colon, so a name may hold colons. `DiagnosticsRecord` in MuxifyCore writes
@@ -351,6 +352,22 @@ The app then writes to `~/Library/Logs/Muxify/`:
   `status` answers both for an older Host Server. A
   diff read again after a refresh writes no `diff` record. The records name
   no path, branch or repository.
+- After each `minute` record comes one `pane` record (`PaneMinute` in
+  MuxifyCore) for each native Pane in which something happened. It holds
+  counts and times only: no text of the Pane, and not which key was typed.
+  - `environment` and `pane`: the Environment and tmux's id of the Pane.
+  - `bytes` and `outputs`: the output that tmux sent for it, and in how many
+    parts it came.
+  - `reads`: how many times the app read the whole screen from tmux.
+    `pauses`: how many times tmux stopped the output, because the app was late
+    to take it.
+  - `wait_ms.max`: the longest time from when the app had bytes for Ghostty
+    until Ghostty had read them. A new screen also waits for the size of the
+    Pane.
+  - `echoes`, `echo_ms.p50` and `echo_ms.max`: the times from a key to the next
+    output of the Pane, only when there are some. Output that comes for another
+    reason ends the time too. `silent_keys`: the keys with no output in the
+    2 seconds after them, which are not in these times.
 - When a day's file opens, every Diagnostics log file last written over 7 days
   ago is deleted, the older `muxify.log` and `muxify.1.log` too.
 - Once a day's file passes 50 MB, it writes one `limit` line, and for the rest
@@ -386,7 +403,8 @@ To find the trouble by hand, start with
 `grep " burst " ~/Library/Logs/Muxify/muxify-*.log` the Bursts, and
 `grep " digest sample=burst-" ~/Library/Logs/Muxify/muxify-*.log` the digests
 of their samples, and `grep " git_view " ~/Library/Logs/Muxify/muxify-*.log`
-the Git View's times.
+the Git View's times, and `grep " pane " ~/Library/Logs/Muxify/muxify-*.log`
+the Panes' numbers.
 For the errors that the system logged for the app, run
 `log show --last 1h --predicate 'process == "MuxifyApp" AND messageType >= error'`.
 A verify run writes these files into its sandbox's `logs/`, never into yours.

@@ -8,7 +8,8 @@ import os
 /// main thread's busy share, memory, the same for its commands, WebKit and the tmux server, the user's input, the
 /// counted SwiftUI bodies that ran and what was moving); a `burst` record for each Burst of high CPU, with its
 /// bodies and samples taken during it; `digest` records
-/// that fold each sample's main thread; `git_view` records that time the Git View (`GitView`); Muxify's own
+/// that fold each sample's main thread; `git_view` records that time the Git View (`GitView`); a `pane`
+/// record each minute for each native Pane in use (`PaneRecorder`); Muxify's own
 /// messages; crash and hang reports left since the last run; and the app,
 /// window, Space and sleep changes around them. `diagnostics.display_links` adds the display-link probe. See
 /// "Diagnostics" in docs/development.md.
@@ -67,6 +68,7 @@ enum Diagnostics {
         observeAppState()
         DiagnosticsInput.start()
         BodyCount.isOn = true
+        PaneRecorder.setCounts(true)
         FreezeWatch.start()
         ResourceMonitor.start()
     }
@@ -81,6 +83,7 @@ enum Diagnostics {
         FreezeWatch.stop()
         DiagnosticsInput.stop()
         BodyCount.isOn = false
+        PaneRecorder.setCounts(false)
         for (center, token) in observers { center.removeObserver(token) }
         observers = []
         log.withLock { $0 = nil }

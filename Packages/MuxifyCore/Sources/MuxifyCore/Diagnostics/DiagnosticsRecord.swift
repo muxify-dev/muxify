@@ -7,7 +7,7 @@ import Foundation
 /// event lines (launch, app and window changes, Muxify's messages) are not records.
 public struct DiagnosticsRecord: Equatable, Sendable {
     public enum Kind: String, CaseIterable, Sendable {
-        case minute, burst, freeze, digest, limit
+        case minute, burst, freeze, digest, limit, pane
         case gitView = "git_view"
     }
 

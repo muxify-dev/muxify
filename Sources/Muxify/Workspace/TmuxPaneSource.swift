@@ -53,7 +53,7 @@ final class TmuxPaneSource: PaneSource {
     /// The tmux version that `limits` come from, when not the server's own: a test of the paths of an older tmux.
     private let assumedVersion: String?
     /// The Environment, for the log.
-    private let name: String
+    let name: String
     /// Takes a line for the log. None has what a Pane shows, or a key.
     private let report: (String) -> Void
     private var client: ControlClient?
