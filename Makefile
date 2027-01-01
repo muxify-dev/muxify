@@ -33,7 +33,7 @@ XCODEBUILD_TEST = env TEST_RUNNER_MUXIFY_REQUIRE_TMUX="$$MUXIFY_REQUIRE_TMUX" TE
 STRESS_ITERATIONS ?= 5
 STRESS_ONLY ?=
 
-.PHONY: all setup tools project build test test-scripts test-swift bench-git test-stress test-linux test-live-linux test-release local-check test-update sparkle release-secrets verify verify-all verify-gate full-run full-run-status run install-mac release host-cli host-cli-linux host-cli-darwin clean
+.PHONY: all setup tools project build test test-scripts test-swift bench-git test-stress test-linux test-live-linux test-release local-check test-update sparkle release-secrets verify verify-all verify-gate full-run full-run-status run install-mac release publish host-cli host-cli-linux host-cli-darwin clean
 
 all: build
 
@@ -198,6 +198,14 @@ host-cli-darwin:
 # It signs with the identity MUXIFY_RELEASE_IDENTITY names, from the unlocked keychain MUXIFY_RELEASE_KEYCHAIN.
 release:
 	./scripts/package-release.sh "$(or $(TAG),tip)"
+
+# Starts the publish of COMMIT=<a commit of master>, the newest without one, as a Tip Build with the Host CLI. It shows
+# the risks of the commit first, and asks, unless the commit is good-to-ship. CI publishes that one by itself.
+publish:
+	@git fetch -q origin master
+	@commit="$$(git rev-parse --verify "$(or $(COMMIT),origin/master)^{commit}")" \
+		&& python3 -I scripts/release_risks.py --ask "$$commit" \
+		&& gh workflow run release.yml --ref master -f commit="$$commit"
 
 install-mac: project
 	xcodebuild -project Muxify.xcodeproj -scheme Muxify -configuration Release -destination "platform=macOS,arch=arm64" \

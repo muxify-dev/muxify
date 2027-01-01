@@ -620,5 +620,5 @@ A build of Muxify that CI publishes from a `v*` tag on master, for the stable Up
 _Avoid_: stable build, version (when you mean the build), beta (when you mean the channel)
 
 **Tip Build**:
-A build of Muxify that CI publishes from each push to master, for the tip Update Channel. Its version is the commit and its date, such as `a1b2c3d (2026-11-11)`.
+A build of Muxify that CI publishes from a commit of master that is good to ship, or that a person chose, for the tip Update Channel. Its version is the commit and its date, such as `a1b2c3d (2026-11-11)`.
 _Avoid_: nightly, dev build, canary, snapshot

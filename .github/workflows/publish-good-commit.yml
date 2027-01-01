@@ -1,0 +1,22 @@
+# Publishes a Tip Build of a commit when it becomes good-to-ship: a full run passed on it, or a person marked it
+# (scripts/good_to_ship.py). Any other commit goes out with make publish, or with Run workflow on release.yml.
+name: Publish a good commit
+
+on: status
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.event.context == 'good-to-ship' && github.event.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      COMMIT: ${{ github.event.sha }}
+    steps:
+      - name: Start the publish of the commit
+        run: gh workflow run release.yml --ref master -f commit="$COMMIT"
