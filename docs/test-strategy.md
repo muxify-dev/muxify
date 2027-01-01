@@ -81,7 +81,7 @@ through a hole in each layer.
 | Before the merge | Every suite except the perf suites: `make verify`, on the branch rebased onto the current `master`. The verify gate must pass | Yes, by the rule in `AGENTS.md` |
 | When the human starts it, on `master` | The full run, every suite and the perf suites too: `make full-run` (`scripts/full-run.sh`, which runs `make verify-all`). A failed check opens the issue "Full verify failed on master". A FLAKY check goes to its own issue (`Flaky: <check>`, see `scripts/verify/README.md`). At the end of a feature, `make full-run-status` says how old the last full run is. When it is more than 1 day old, the agent proposes `make full-run` to the human, and the human decides | No, it opens an issue |
 
-A partial run (the suites that `.claude/skills/verify/scripts/pick-suites.py`
+A partial run (the suites that `scripts/verify/pick-suites.py`
 picks) does not see a break between two features, or a break that shows only
 in one order of suites. So it is a tool while you edit, not the merge gate.
 Only a run of every suite that is not a perf suite counts for the verify gate

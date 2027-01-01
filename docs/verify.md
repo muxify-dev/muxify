@@ -1,19 +1,14 @@
----
-name: verify
-description: Prove a change in the running Muxify app with the e2e harness in scripts/verify/, and pick the suites for the changed files. Use after you change app behaviour, when a verify check fails, or before merge to run the verify gate.
----
-
 # Verify Muxify
 
-Muxify is a macOS app. The harness in `scripts/verify/` drives a Debug build in a `Sandbox`: a throwaway tmux server, Config, state database and app copy for each suite. It drives the app through accessibility and the Debug-only `TestDriver`, and it never takes focus from the user. This skill tells you which suites to run, and when. `scripts/verify/README.md` is the source of truth for the harness. Read it before you add or change a check. Use the harness for every proof, and write no harness of your own.
+Muxify is a macOS app. The harness in `scripts/verify/` drives a Debug build in a `Sandbox`: a throwaway tmux server, Config, state database and app copy for each suite. It drives the app through accessibility and the Debug-only `TestDriver`, and it never takes focus from the user. This document tells you which suites to run, and when. `scripts/verify/README.md` is the source of truth for the harness. Read it before you add or change a check. Use the harness for every proof, and write no harness of your own.
 
-The terms in this skill are from `CONTEXT.md`: Topic, Session, Window, Pane, App Window, Board, Bench.
+The terms in this document are from `CONTEXT.md`: Topic, Session, Window, Pane, App Window, Board, Bench.
 
 ## The loop
 
 A merge waits for the run of every suite except the perf suites: `make verify`. The full run of `master`, every suite and the perf suites too, is `make full-run`. The human starts it by hand, and a failed check opens the issue "Full verify failed on master". A FLAKY check never fails the full run: it gets one issue of its own, `Flaky: <check>`, with the label `flaky`. A person fixes the flake and closes the issue with the PR that fixes it (`scripts/verify/README.md`, "Flaky issues"). At the end of a feature, run `make full-run-status`; when it says to, ask the human whether to run `make full-run`. While you edit, the partial run that `pick-suites.py` picks is a tool, not the merge gate. `docs/test-strategy.md` says what runs when, and why.
 
-1. Pick the suites. Run `.claude/skills/verify/scripts/pick-suites.py`. It reads the changed files against `master` and prints each matched feature with its suites. From these, choose the one or two suites whose subject your change touches. When it prints `no feature guards <path>`, grep `scripts/verify/suites/` for the feature's terms.
+1. Pick the suites. Run `scripts/verify/pick-suites.py`. It reads the changed files against `master` and prints each matched feature with its suites. From these, choose the one or two suites whose subject your change touches. When it prints `no feature guards <path>`, grep `scripts/verify/suites/` for the feature's terms.
 2. While you edit, run only those suites: `make verify SUITE=<suite>`, one or two at a time.
 3. When a check fails, read the evidence in `build/verify/runs/<run-id>/<suite>/` before you change code: `output.log`, `results.json`, and `app-logs/<sandbox-id>/app.log`. Then rerun only that suite.
 4. Treat a FLAKY verdict as a bug. A FLAKY check passed only in a rerun, so it depends on timing. Find the cause. Do not rerun until it shows green. Before you treat a failed or FLAKY check as a regression, read its known-flake record: `@known_flake(...)` beside its `@e2e(...)`, or a harness record in `scripts/verify/sandbox.py`. `run.py` prints it under the check's line. A FLAKY check with no record that excuses it fails the run and the gate ("Known flakes" in `scripts/verify/README.md`). When it is a known flake, follow its remedy, and write the `seen` value that `run.py` prints into the record.
@@ -44,13 +39,13 @@ This writes no run directory in `build/verify/runs/`. Its files stay in `/tmp/mu
 
 ## Doctor
 
-Run `.claude/skills/verify/scripts/doctor.sh` first, and again whenever a run looks wrong. It is read-only. It checks that `TMUX` and `TMUX_PANE` are not set, that no other verify run is busy, and it shows the Debug app, the latest run id and the gate status. Exit 1 means do not start a run yet.
+Run `scripts/verify/doctor.sh` first, and again whenever a run looks wrong. It is read-only. It checks that `TMUX` and `TMUX_PANE` are not set, that no other verify run is busy, and it shows the Debug app, the latest run id and the gate status. Exit 1 means do not start a run yet.
 
 When `launch` says `the driver sees no SwiftUI elements`, the app copy did not build its accessibility tree. The checks need no Accessibility permission: when `MUXIFY_TEST_DRIVER` is set, the Debug app asks itself for its role as an accessibility client ("Accessibility tree" in `scripts/verify/README.md`). Read the `app.log` tail in the message.
 
 ## Drive
 
-Each feature file in `features/` names its suites, the source files that they guard, and the `Sandbox` calls that drive it. Start from `features/README.md`. Prove a behaviour with a Swift test when you can. An e2e check proves one entry of `scripts/verify/catalogue.json` and names it, `@e2e('seam:tmux-client')`; when the entry has its limit of checks, extend its check ("The budget" in `scripts/verify/README.md`). In a new check, reach the app only through `Sandbox` (`act`, `tmux_ok`, `open_palette`, `run_command`, `show`, `wait_rows`) and accessibility identifiers. Follow "Add a check" and "Do not take focus" in `scripts/verify/README.md`.
+Each feature file in `docs/verify/` names its suites, the source files that they guard, and the `Sandbox` calls that drive it. Start from `docs/verify/README.md`. Prove a behaviour with a Swift test when you can. An e2e check proves one entry of `scripts/verify/catalogue.json` and names it, `@e2e('seam:tmux-client')`; when the entry has its limit of checks, extend its check ("The budget" in `scripts/verify/README.md`). In a new check, reach the app only through `Sandbox` (`act`, `tmux_ok`, `open_palette`, `run_command`, `show`, `wait_rows`) and accessibility identifiers. Follow "Add a check" and "Do not take focus" in `scripts/verify/README.md`.
 
 ## Evidence
 
@@ -69,8 +64,8 @@ When you start a process outside `Sandbox`, stop it by its PID. Before any `kill
 
 ## Helpers
 
-- `.claude/skills/verify/scripts/pick-suites.py [PATH ...]` prints the features and suites that guard the changed files, or the paths you give.
-- `.claude/skills/verify/scripts/pick-suites.py --check` fails when a suite in `scripts/verify/suites/` is in no feature file. Run it after you add or rename a suite, and add the suite to its feature file.
-- `.claude/skills/verify/scripts/doctor.sh` is the read-only readiness check.
+- `scripts/verify/pick-suites.py [PATH ...]` prints the features and suites that guard the changed files, or the paths you give.
+- `scripts/verify/pick-suites.py --check` fails when a suite in `scripts/verify/suites/` is in no feature file. Run it after you add or rename a suite, and add the suite to its feature file.
+- `scripts/verify/doctor.sh` is the read-only readiness check.
 
-Keep the map true to the app with `/maintain-verification-skill`.
+Keep the map true to the app: a change of a feature also changes its feature file.

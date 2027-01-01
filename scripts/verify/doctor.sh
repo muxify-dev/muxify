@@ -1,7 +1,7 @@
 #!/bin/sh
 # Read-only: tells whether this checkout is ready for a verify run. Exit 1 when it is not.
 # It starts no app and no tmux server, and changes no file.
-repo=$(cd "$(dirname "$0")/../../../.." && pwd)
+repo=$(cd "$(dirname "$0")/../.." && pwd)
 status=0
 
 if [ -n "${TMUX:-}${TMUX_PANE:-}" ]; then
