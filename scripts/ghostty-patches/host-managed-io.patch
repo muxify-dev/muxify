@@ -162,6 +162,20 @@ index a380dc5..ec7aede 100644
      /// Returns true if the surface has a selection.
      export fn ghostty_surface_has_selection(surface: *Surface) bool {
          return surface.core_surface.hasSelection();
+diff --git a/src/renderer/generic.zig b/src/renderer/generic.zig
+--- a/src/renderer/generic.zig
++++ b/src/renderer/generic.zig
+@@ -731,7 +731,9 @@
+                 .uniforms = .{
+                     .projection_matrix = undefined,
+                     .cell_size = undefined,
+-                    .grid_size = undefined,
++                    // Muxify: no cells until rebuildCells. A frame can come before it, and
++                    // would then show what lies in memory behind the empty cells_bg.
++                    .grid_size = .{ 0, 0 },
+                     .grid_padding = undefined,
+                     .screen_size = undefined,
+                     .padding_extend = .{},
 diff --git a/src/termio.zig b/src/termio.zig
 index b168851..6931fcb 100644
 --- a/src/termio.zig
