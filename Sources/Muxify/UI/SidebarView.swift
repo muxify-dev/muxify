@@ -14,6 +14,8 @@ struct SidebarView: View {
     /// The share of the sidebar's height the Agents section gets.
     @AppStorage("sidebarAgentsFraction") private var agentsFraction: Double = 0.35
     @State private var swipeArea = SidebarSwipeArea()
+    /// The pointer of the Sidebar peek, which the rail owns. Nil in the full Sidebar, which has its own.
+    var peekCards: CardPointer?
     @State private var cardPointer = CardPointer()
 
     var body: some View {
@@ -22,7 +24,7 @@ struct SidebarView: View {
             .environment(\.sidebarTypography, SidebarTypography(fontSize: fontSize, fontFamily: fontFamily))
             .environment(\.wrapsCardTitles, store.config.sidebar.wrapsTitles)
             .environment(\.cardRowLimit, store.config.sidebar.cardRows)
-            .environment(cardPointer)
+            .environment(peekCards ?? cardPointer)
     }
 
     @ViewBuilder

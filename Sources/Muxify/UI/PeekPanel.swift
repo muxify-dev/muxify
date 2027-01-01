@@ -6,10 +6,35 @@ import SwiftUI
     private var onRail = false
     private var onPanel = false
     private var pending: Scheduled?
+    /// The last rail cell and the last card of the peek that the pointer was on. The one it entered last has the mark, so
+    /// the mark stays while the pointer is between two cards, beside them, or on its way between the rail and the peek.
+    let cells = HoverPointer<QuickSwitchTarget>(keepsLast: true)
+    let cards = CardPointer(keepsLast: true)
+
+    func enterCell(_ target: QuickSwitchTarget) {
+        cards.clear()
+        cells.enter(target)
+    }
+
+    func clearMarks() {
+        cells.clear()
+        cards.clear()
+    }
+
+    /// A held or pinned peek stays open without the pointer, and then marks its card only while the pointer is on it.
+    func peekChanged(to peek: SidebarPeek) {
+        if peek == .closed {
+            clearMarks()
+            panelClosed()
+        } else if peek.isHeld || peek != .hover && !onPanel {
+            cards.clear()
+        }
+    }
 
     func overRail(_ inside: Bool, store: WorkspaceStore) {
         guard inside != onRail else { return }
         onRail = inside
+        if !inside && store.sidebarPeek != .hover { cells.clear() }
         update(store)
     }
 
@@ -38,6 +63,7 @@ import SwiftUI
 
     private func update(_ store: WorkspaceStore) {
         pending?.cancel()
+        if !onPanel && store.sidebarPeek != .hover { cards.clear() }
         if onRail && store.sidebarPeek == .closed {
             pending = store.scheduler.after(.milliseconds(250)) { [weak store] in
                 guard let store, !store.palette.isOpen, store.sidebarRailShown, store.sidebarPeek == .closed else { return }
@@ -104,7 +130,7 @@ private struct PeekContent: View {
     let pulses: Bool
 
     var body: some View {
-        SidebarView(store: store, fontFamily: store.config.sidebarFontFamily)
+        SidebarView(store: store, fontFamily: store.config.sidebarFontFamily, peekCards: pointer.cards)
             // A hold can take over a hover peek. Start with a fresh scroll position and no hover mark.
             .id(store.sidebarPeek.isHeld)
             .chrome(theme: store.theme, material: .sidebar)

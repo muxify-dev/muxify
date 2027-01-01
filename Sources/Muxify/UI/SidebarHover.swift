@@ -16,15 +16,25 @@ extension View {
     private(set) var item: ID?
     /// The list of `item`.
     @ObservationIgnored private var list: String?
+    /// Keeps the last item after the pointer leaves its list, until `clear()`.
+    @ObservationIgnored private let keepsLast: Bool
+    @ObservationIgnored var onEnter: (() -> Void)?
+
+    init(keepsLast: Bool = false) { self.keepsLast = keepsLast }
 
     func enter(_ item: ID, in list: String = "") {
+        onEnter?()
         self.list = list
         if self.item != item { self.item = item }
     }
 
     /// The exit of one list and the entry of a card in another come in either order.
     func leave(_ list: String = "") {
-        if self.list == list, item != nil { item = nil }
+        if !keepsLast, self.list == list { clear() }
+    }
+
+    func clear() {
+        if item != nil { item = nil }
     }
 }
 
