@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# good_to_ship.py 1 - a copy of muxify-dev/muxify-mobile scripts/good_to_ship.py @ 038cdb6; fix it there, then run scripts/shared-scripts update.
+# good_to_ship.py 1 - a copy of muxify-dev/muxify-mobile scripts/good_to_ship.py @ 788e364; fix it there, then run scripts/shared-scripts update.
 """Says which commit of the default branch is good, as the commit status "good-to-ship" on GitHub.
 
     python3 -I scripts/good_to_ship.py claim                  takes the full run of HEAD, or renews it; exit 3 when
