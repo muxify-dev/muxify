@@ -573,6 +573,7 @@ Terminal is hidden or the Git View is open.
 
 Set `manual_read: true` to turn on Manual Read. Visits and Zoom changes then
 preserve Unread. A done, failed or blocked update becomes Unread even in a shown Pane.
+A visit from Muxify Mobile follows the Config of the machine it visits.
 
 **Mark Read** clears Unread in the current Window, or only its Zoomed Pane when
 Zoom is on. Its default shortcut is ⌘⇧R. **Mark Unread**, on ⌘⇧U, uses the same

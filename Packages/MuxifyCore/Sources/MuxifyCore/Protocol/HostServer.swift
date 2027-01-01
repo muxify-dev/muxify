@@ -1100,9 +1100,15 @@ final class HostEnvironment: @unchecked Sendable {
     }
 
     /// Unread on visit: one write of the Topic Unread keys, one tmux call for the Agents, then a read, which writes
-    /// the Topics' remembered Sessions and sends the events of all of it before the answer.
+    /// the Topics' remembered Sessions and sends the events of all of it before the answer. With Manual Read on in the
+    /// Host's Config, only that last read runs: a client such as the phone cannot see the Config, so it sends every visit.
     func markRead(_ mark: MarkRead, for request: ProtocolIncomingRequest, nonce: String?) {
         Task {
+            let config: Config
+            do { config = try await context.config() } catch {
+                return request.fail(ProtocolError(.failed, Self.message(error)))
+            }
+            let mark = config.notifications.manualRead ? MarkRead() : mark
             let publisher = await self.publisher(nonce: nonce)
             guard request.startMutation() else { return }
             await details.hold()

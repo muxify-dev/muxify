@@ -158,6 +158,47 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(try tmuxOutput(["show-options", "-pqv", "-t", pane, Tmux.agentUnreadOption]), "")
     }
 
+    func testWithManualReadAVisitKeepsTheUnreadMarksAndMarkReadStillClearsThem() async throws {
+        var record = TopicRecord(id: "t", title: "Topic")
+        record.isUnread = true
+        try TopicStore(paths: paths).write { try $0.create(record) }
+        try tmux.run(["set-option", "-t", "=work:", "@muxify_topic", "t"])
+        let pane = try tmuxOutput(["display-message", "-p", "-t", "=work:", "#{pane_id}"])
+        // Mark Read reads Agents only, and a shell is no Agent.
+        try tmux.run(["respawn-pane", "-k", "-t", pane, "exec sleep 600"])
+        await eventually("the Pane still runs its shell") {
+            (try? self.tmuxOutput(["display-message", "-p", "-t", pane, "#{pane_current_command}"])) == "sleep"
+        }
+        for (option, value) in [(Tmux.agentOption, "claude"), (Tmux.agentStatusOption, "done"), (Tmux.agentUnreadOption, "1")] {
+            try tmux.run(["set-option", "-p", "-t", pane, option, value])
+        }
+        func unread() throws -> [Bool?] {
+            [try TopicStore(paths: paths).read().records.first { $0.id == "t" }?.isUnread,
+             try tmuxOutput(["show-options", "-pqv", "-t", pane, Tmux.agentUnreadOption]) == "1"]
+        }
+        let config = directory.appendingPathComponent("config.yml")
+        try "notifications:\n  manual_read: true\n".write(to: config, atomically: true, encoding: .utf8)
+        let hostPaths = MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("state").path, "MUXIFY_CONFIG": config.path],
+                                    home: "/nonexistent")
+        let client = try await connect(context: HostServerContext(paths: hostPaths, tmux: tmux, temporaryDirectory: uploads.path))
+        let visit = HostRequest.markRead(MarkRead(topics: ["t"], panes: [pane]))
+
+        try await client.call(visit)
+        XCTAssertEqual(try unread(), [true, true], "a visit read with manual_read on")
+
+        _ = try await client.call(HostRequest.environment(EnvironmentRequest(.markRead(.read, scope: .topic), target: .topic(.id("t")))),
+                                  as: EnvironmentResponse.self)
+        XCTAssertEqual(try unread(), [false, false], "Mark Read must read with manual_read on")
+
+        // The server reads the Config for each visit, so an edit on the Host takes effect with no restart.
+        _ = try await client.call(HostRequest.environment(EnvironmentRequest(.markRead(.unread, scope: .topicMark), target: .topic(.id("t")))),
+                                  as: EnvironmentResponse.self)
+        try tmux.run(["set-option", "-p", "-t", pane, Tmux.agentUnreadOption, "1"])
+        try "notifications:\n  manual_read: false\n".write(to: config, atomically: true, encoding: .utf8)
+        try await client.call(visit)
+        XCTAssertEqual(try unread(), [false, false], "a visit did not read after manual_read went off")
+    }
+
     func testOwnClientIsNullUntilTheMarkerNamesAnAttachedClient() async throws {
         let nonce = "n" + UUID().uuidString.prefix(8).lowercased()
         let client = try await connect(nonce: nonce)

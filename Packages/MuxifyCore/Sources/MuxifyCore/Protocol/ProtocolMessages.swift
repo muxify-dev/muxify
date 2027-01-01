@@ -1152,7 +1152,8 @@ public struct TopicSubscription: Codable, Equatable, Sendable {
 public typealias TopicDetailItem = EnvironmentResponse?
 
 /// `mark_read`: Unread on visit. The server clears the Topic Unread of `topics` and the Agent Unread of `panes`,
-/// then reads the server again, which writes the Topics' remembered Sessions and sends the events of all of it.
+/// then reads the server again, which writes the Topics' remembered Sessions and sends the events of all of it. With
+/// `notifications.manual_read` on in the Host's Config, it clears nothing and still answers ok.
 public struct MarkRead: Codable, Equatable, Sendable {
     /// The ids of the Topics whose Unread the visit clears.
     public var topics: [String]
