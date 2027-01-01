@@ -22,7 +22,7 @@ LAST_FULL_RUN = EVIDENCE/'last-full-run.json'
 TIME = '%Y-%m-%dT%H:%M:%S'
 # Paths that no build or suite reads: docs, agent files and the scratch folders of tools. A change to them cannot change
 # what a run proves, so it keeps the gate passed. A path missing here only asks for a full run that was not needed.
-UNREAD = ['docs', '.claude', '.github', '.audit', '.grill-context', '.playwright-cli', ':(top,glob)*.md']
+UNREAD = ['docs', '.agents', '.claude', '.github', '.audit', '.grill-context', '.playwright-cli', ':(top,glob)*.md']
 
 
 def git(*args, env=None):

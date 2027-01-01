@@ -12,12 +12,25 @@ A merge waits for the run of every suite except the perf suites: `make verify`. 
 2. While you edit, run only those suites: `make verify SUITE=<suite>`, one or two at a time.
 3. When a check fails, read the evidence in `build/verify/runs/<run-id>/<suite>/` before you change code: `output.log`, `results.json`, and `app-logs/<sandbox-id>/app.log`. Then rerun only that suite.
 4. Treat a FLAKY verdict as a bug. A FLAKY check passed only in a rerun, so it depends on timing. Find the cause. Do not rerun until it shows green. Before you treat a failed or FLAKY check as a regression, read its known-flake record: `@known_flake(...)` beside its `@e2e(...)`, or a harness record in `scripts/verify/sandbox.py`. `run.py` prints it under the check's line. A FLAKY check with no record that excuses it fails the run and the gate ("Known flakes" in `scripts/verify/README.md`). When it is a known flake, follow its remedy, and write the `seen` value that `run.py` prints into the record.
-5. Before the merge, rebase onto the current `master`, and run `make verify` with no `SUITE`: every suite except the perf suites (`perf_*`). All must pass, and `make verify-gate` must pass. Keep the default of 6 jobs: on an idle Mac, 10 jobs took longer and gave more flaky checks.
+5. Before the landing, run `scripts/pick-checks`: it prints each check that the branch needs. Unless the branch changes only documents, rebase onto the current `master`, and run `make verify` with no `SUITE`: every suite except the perf suites (`perf_*`). All must pass, and `make verify-gate` must pass. Keep the default of 6 jobs: on an idle Mac, 10 jobs took longer and gave more flaky checks.
 6. When `make verify` fails, tell the user the run id and the failed checks. Between two runs of a failed suite, always change code. When the issue "Full verify failed on master" is open, read it before you start work.
 
 A check that uses a fake hover (`sandbox.act('hover', ...)`) can fail while the user moves the real pointer over the Sandbox's App Window. `interface_font_size` and `hover_labels_sidebar` have such checks. When one of them fails, rerun that suite alone before you treat the failure as a regression, and say so in your report.
 
 AGENTS.md also requires `make build` and `make test` to pass when a feature is done. After the rebase onto `master` and the push, `make local-check` runs `make test` again and posts the status `local/macos` that the PR waits for.
+
+## Lands alone
+
+A change that a later repair cannot take back lands in a PR of its own, before the rest of its feature:
+
+- a new step of the state database, in `StateDatabase.swift`: an older app then meets a file that a newer one migrated.
+- a change of the Host Server protocol, which adds a folder to `Fixtures/Protocol` (ADR 0086): the Mac app, the Host CLI and the phone update at different times.
+
+`scripts/pick-checks` names the files of such a change with `LANDS-ALONE`.
+
+## Merge
+
+"Rebase and merge": `gh pr merge --rebase --match-head-commit <sha>`, so that only the commit that was checked can merge. Each commit of the branch stays on `master`, so each one is a change that works.
 
 ## Full run
 
