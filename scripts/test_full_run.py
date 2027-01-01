@@ -59,7 +59,7 @@ class FullRunTests(unittest.TestCase):
         (bin/'pgrep').chmod(0o755)
         self.env = {**PROCESS, 'PATH': '%s:%s' % (bin, os.environ['PATH']), 'MUXIFY_FULL_RUN_DIR': str(self.state),
                     'MUXIFY_FULL_RUN_GH_REPO': 'x/y', 'MUXIFY_FULL_RUN_CLONE_URL': str(self.origin),
-                    'MUXIFY_FULL_RUN_DRY_RUN': '1', 'MUXIFY_FULL_RUN_POLL': '1', 'MUXIFY_FULL_RUN_WAIT': '0',
+                    'MUXIFY_FULL_RUN_DRY_RUN': '1', 'MUXIFY_FULL_RUN_SUITES': '', 'SUITE': '', 'MUXIFY_FULL_RUN_POLL': '1', 'MUXIFY_FULL_RUN_WAIT': '0',
                     'TMP_CALLS': str(tmp/'calls.txt')}
 
     def push(self, message, files=None):
@@ -114,6 +114,41 @@ class FullRunTests(unittest.TestCase):
         result = self.run_script()
         self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
         self.assertFalse((self.state/'last-run.json').exists())
+
+    def claimed_run(self, claim_exit=0, makefile=MAKEFILE, **env):
+        """A run that is not dry, and the calls of good_to_ship.py that it made."""
+        calls = self.tmp/'good_to_ship.txt'
+        self.push('claim', {'Makefile': makefile, 'scripts/good_to_ship.py':
+                            'import sys\nopen(%r, "a").write(" ".join(sys.argv[1:]) + "\\n")\n'
+                            'sys.exit(%d if sys.argv[1] == "claim" else 0)\n' % (str(calls), claim_exit)})
+        result = self.run_script(MUXIFY_FULL_RUN_DRY_RUN='', **env)
+        return result, calls.read_text().splitlines() if calls.exists() else []
+
+    def head(self):
+        return git(self.work, 'rev-parse', 'HEAD').strip()
+
+    def test_a_pass_marks_the_commit_good(self):
+        result, calls = self.claimed_run(makefile=MAKEFILE.replace('"failed": ["suite.check"]', '"failed": []'))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ['claim', 'good ' + self.head()])
+
+    def test_a_failure_marks_the_commit_red_with_the_issue(self):
+        result, calls = self.claimed_run()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(calls, ['claim', 'red %s 12' % self.head()])
+
+    def test_a_claim_of_another_computer_stops_the_run_before_the_suites(self):
+        result, calls = self.claimed_run(claim_exit=3)
+        self.assertEqual((result.returncode, calls), (75, ['claim']), result.stdout + result.stderr)
+        self.assertFalse((self.state/'last-run.json').exists())
+
+    def test_a_run_that_cannot_claim_goes_on_without_a_status(self):
+        result, calls = self.claimed_run(claim_exit=2)
+        self.assertEqual(calls, ['claim'])
+        self.assertTrue((self.state/'last-run.json').exists(), result.stdout + result.stderr)
+
+    def test_a_limited_run_claims_nothing(self):
+        self.assertEqual(self.claimed_run(MUXIFY_FULL_RUN_SUITES='browser')[1], [])
 
 
 class StatusTests(unittest.TestCase):

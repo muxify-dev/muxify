@@ -1,5 +1,6 @@
 # Tests every push and pull request; a pull request of this repository gets its macOS tests from a Mac, through
-# make local-check (docs/test-strategy.md). A push to master publishes a Tip Build and the Host CLI; a v* tag on master
+# make local-check (docs/test-strategy.md). A manual run on master publishes one of its commits as a Tip Build with the
+# Host CLI, and publish-good-commit.yml starts such a run when a commit becomes good-to-ship; a v* tag on master
 # publishes a Release (docs/adr/0078-muxify-updates-itself-with-sparkle-from-feeds-in-a-github-release.md).
 # On macOS, test runs the tests and package builds what is published; they start together, and nothing publishes
 # before test passes.
@@ -14,18 +15,27 @@ on:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
+      commit:
+        description: 'Tip Build: the full id of a commit of master. Empty: the newest one'
+        required: false
+        type: string
       tag:
-        description: 'Existing release tag (for example v0.1.0 or v0.1.0-beta.1)'
-        required: true
+        description: 'Release: an existing tag (for example v0.1.0 or v0.1.0-beta.1). Empty: a Tip Build'
+        required: false
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  # GitHub cancels a waiting run when a newer one of its group comes, so a push must not share the group of a publish.
+  group: release-${{ inputs.tag || github.event_name == 'workflow_dispatch' && 'publish-tip' || github.ref_name }}
   # A run that waits shows no checks, so a pull request would look green until the run of its last push ends.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # What this run tests and publishes. GITHUB_SHA is the newest commit of master in a manual run.
+  COMMIT: ${{ inputs.commit || github.sha }}
 
 jobs:
   test:
@@ -41,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.tag || env.COMMIT }}
           persist-credentials: false
 
       - name: Check the toolchain
@@ -115,7 +125,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.tag || env.COMMIT }}
           persist-credentials: false
 
       - name: Prepare dependencies
@@ -157,8 +167,8 @@ jobs:
   package:
     # A job's if cannot read env, so this repeats the condition under which PACKAGE_TAG below is not empty.
     if: >-
-      github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
-      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+      inputs.tag || startsWith(github.ref, 'refs/tags/')
+      || (github.event_name == 'workflow_dispatch' && !inputs.tag && github.ref == 'refs/heads/master')
     runs-on: macos-26
     timeout-minutes: 90
     outputs:
@@ -167,14 +177,12 @@ jobs:
       previous-tag: ${{ steps.validate.outputs.previous-tag }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      # What this run packages: tip on a master push, and the tag on a v* tag or a manual run.
-      PACKAGE_TAG: >-
-        ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && (inputs.tag || github.ref_name)
-        || (github.event_name == 'push' && github.ref == 'refs/heads/master') && 'tip' || '' }}
+      # What this run packages: the tag of a v* tag or a manual run that names one, else tip.
+      PACKAGE_TAG: ${{ inputs.tag || startsWith(github.ref, 'refs/tags/') && github.ref_name || 'tip' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.tag || env.COMMIT }}
           # The build number is the commit count, and a tag's commit must be on master: both need the history.
           fetch-depth: 0
           persist-credentials: false
@@ -182,7 +190,16 @@ jobs:
       - name: Validate the tag, its commit and the toolchain
         id: validate
         run: |
-          if [[ "$PACKAGE_TAG" != tip ]]; then
+          if [[ "$PACKAGE_TAG" = tip ]]; then
+            git merge-base --is-ancestor HEAD origin/master \
+              || { echo "::error::$COMMIT is not on master"; exit 1; }
+            # The feed and cli-latest hold one build, so an older one would take the newer one's place.
+            for published in tip cli-latest; do
+              git rev-parse --verify --quiet "refs/tags/$published" >/dev/null || continue
+              git merge-base --is-ancestor "refs/tags/$published" HEAD \
+                || { echo "::error::$published is on $(git rev-parse "refs/tags/$published"), which is newer than $COMMIT"; exit 1; }
+            done
+          else
             [[ "$PACKAGE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.([1-9][0-9]*))?$ ]] \
               || { echo "::error::$PACKAGE_TAG is not a release tag: use vX.Y.Z or vX.Y.Z-beta.N"; exit 1; }
             git rev-parse --verify --quiet origin/master >/dev/null \
@@ -237,14 +254,14 @@ jobs:
         run: make setup
 
       - name: Build the Host CLI for macOS
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: env.PACKAGE_TAG == 'tip'
         run: |
           make host-cli-darwin
           # The publish job runs on Linux and cannot run this binary, so it checks this line.
           build/host-cli/muxify-darwin-arm64 --version > build/host-cli/muxify-darwin-arm64.printed
 
       - name: Upload the Host CLI for macOS
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: env.PACKAGE_TAG == 'tip'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: host-cli-darwin
@@ -258,8 +275,8 @@ jobs:
         id: cli
         run: echo "ready=true" >> "$GITHUB_OUTPUT"
 
-      # Only this job reads the secrets, and only a master push, a v* tag or a manual run starts it; a pull request
-      # never does.
+      # Only this job reads the secrets, and only a v* tag or a manual run starts it; a pull request never
+      # does.
       - name: Import the release signing certificate into a temporary keychain
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
@@ -347,7 +364,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.tag || env.COMMIT }}
           persist-credentials: false
 
       - name: Test the CLI and MuxifyCore on Linux
@@ -357,12 +374,13 @@ jobs:
         run: make test-linux
 
   host-cli-linux:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'workflow_dispatch' && !inputs.tag && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.COMMIT }}
           persist-credentials: false
 
       - name: Build the Host CLI for Linux
@@ -381,12 +399,12 @@ jobs:
           retention-days: 7
 
   # Runs the phone's Host Server contract (e2e/host-server-contract.test.ts of muxify-mobile) against the Linux Host
-  # CLI of this push, so a Host CLI that the phone's client does not understand never gets to cli-latest. It runs beside
+  # CLI of this run, so a Host CLI that the phone's client does not understand never gets to cli-latest. It runs beside
   # package, so publish-cli does not start later. The contract is the one on muxify-mobile master: the phone app that
   # ships next speaks it, and mobile changes its contract and fake there when desktop changes the protocol on purpose.
   host-server-contract:
     needs: host-cli-linux
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'workflow_dispatch' && !inputs.tag && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -394,6 +412,7 @@ jobs:
         with:
           # The mobile check asks git whether this build contains the desktop commit that mobile pins
           # (src/ssh/__fixtures__/host-server.commit), so it needs the history.
+          ref: ${{ env.COMMIT }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -441,7 +460,7 @@ jobs:
   publish-cli:
     needs: [test, test-scripts, package, test-linux, host-cli-linux, host-server-contract]
     if: >-
-      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+      !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.tag && github.ref == 'refs/heads/master'
       && needs.test.result == 'success' && needs.test-scripts.result == 'success'
       && needs.package.outputs.cli-ready == 'true'
       && needs.test-linux.result == 'success' && needs.host-cli-linux.result == 'success'
@@ -457,7 +476,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: cli-latest
-      RELEASE_TITLE: Muxify CLI (latest master)
+      RELEASE_TITLE: Muxify CLI (latest Tip Build)
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
@@ -476,8 +495,8 @@ jobs:
           chmod +x dist/muxify-linux-*
           expected="$(cat dist/version)"
           read -r name sha time <<<"$expected"
-          [[ "$name" = muxify && "$GITHUB_SHA" = "$sha"* && "$time" =~ ^[0-9]+$ ]] \
-            || { echo "::error::version '$expected' does not name commit $GITHUB_SHA"; exit 1; }
+          [[ "$name" = muxify && "$COMMIT" = "$sha"* && "$time" =~ ^[0-9]+$ ]] \
+            || { echo "::error::version '$expected' does not name commit $COMMIT"; exit 1; }
           check() {
             local asset="$1" printed="$2"
             [ "$printed" = "$expected" ] \
@@ -491,14 +510,14 @@ jobs:
       - name: Move the cli-latest tag to this commit
         run: |
           if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" -f sha="$COMMIT" -F force=true >/dev/null
           else
-            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" >/dev/null
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$COMMIT" >/dev/null
           fi
 
       - name: Publish the cli-latest prerelease
         run: |
-          notes="The muxify CLI built from ${GITHUB_SHA}. Muxify installs it on a Remote Environment; it is replaced on every push to master."
+          notes="The muxify CLI built from ${COMMIT}. Muxify installs it on a Remote Environment; each new Tip Build replaces it."
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release edit "$RELEASE_TAG" --prerelease --latest=false --title "$RELEASE_TITLE" --notes "$notes"
           else
@@ -515,7 +534,7 @@ jobs:
   # (docs/adr/0078-muxify-updates-itself-with-sparkle-from-feeds-in-a-github-release.md).
   publish-tip:
     needs: [test, test-scripts, package]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'workflow_dispatch' && !inputs.tag && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -538,9 +557,9 @@ jobs:
       - name: Move the tip tag to this commit
         run: |
           if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" -f sha="$COMMIT" -F force=true >/dev/null
           else
-            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" >/dev/null
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$COMMIT" >/dev/null
           fi
 
       - name: Upload the Tip Build to the tip prerelease
@@ -549,7 +568,7 @@ jobs:
           url="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/$zip"
           # GitHub lists assets by name, so the zero-padded build numbers list Tip Builds oldest first, and the notes
           # above them link the newest. The notes change after the upload, so the link never points at a missing zip.
-          notes="**Newest: [$zip]($url)**, from ${GITHUB_SHA::7}."$'\n\n'"Tip Builds of Muxify, one from each push to master, listed oldest first. A Tip Build offers the next one; a Release offers them when the Config sets update.channel to tip."
+          notes="**Newest: [$zip]($url)**, from ${COMMIT::7}."$'\n\n'"Tip Builds of Muxify, each from a commit of master, listed oldest first. A Tip Build offers the next one; a Release offers them when the Config sets update.channel to tip."
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --verify-tag --prerelease --latest=false \
               --title "$RELEASE_TITLE" --notes "$notes"
@@ -571,7 +590,7 @@ jobs:
         run: |
           # The appcast tag only names the release, so it is made once and never moved.
           if ! gh api "repos/$GH_REPO/git/ref/tags/appcast" >/dev/null 2>&1; then
-            gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/appcast -f sha="$GITHUB_SHA" >/dev/null
+            gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/appcast -f sha="$COMMIT" >/dev/null
           fi
           notes="The update feeds Muxify reads: stable.xml lists the newest Release, tip.xml the newest Tip Build."
           if gh release view appcast >/dev/null 2>&1; then
@@ -586,7 +605,7 @@ jobs:
   # Publishes a Release from a v* tag, then its feed to the rolling appcast prerelease.
   publish:
     needs: [test, test-scripts, package]
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    if: inputs.tag || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -629,7 +648,7 @@ jobs:
         run: |
           # The appcast tag only names the release, so it is made once and never moved.
           if ! gh api "repos/$GH_REPO/git/ref/tags/appcast" >/dev/null 2>&1; then
-            gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/appcast -f sha="$GITHUB_SHA" >/dev/null
+            gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/appcast -f sha="$COMMIT" >/dev/null
           fi
           notes="The update feeds Muxify reads: stable.xml lists the newest Release, tip.xml the newest Tip Build."
           if gh release view appcast >/dev/null 2>&1; then

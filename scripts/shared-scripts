@@ -1,5 +1,5 @@
 #!/bin/bash
-# shared-scripts 3 - the original is muxify-dev/muxify-mobile scripts/shared-scripts; fix it there, then copy it.
+# shared-scripts 6 - the original is muxify-dev/muxify-mobile scripts/shared-scripts; fix it there, then copy it.
 #
 # Keeps the copies of the shared scripts in this repo the same as their originals in muxify-dev/muxify-mobile.
 #
@@ -11,23 +11,33 @@
 # Both take file names, for a repo that wants only those: scripts/shared-scripts update local_check.py. This script
 # itself always counts.
 #
+# The full run, the landing and the release report are shared too: good_to_ship.py, release_risks.py, and the skills
+# green-main and land-on-main, which go to .agents/skills with links in .claude/skills. They change how a repo works, so a repo gets them only by name:
+# scripts/shared-scripts update good_to_ship.py release_risks.py green-main land-on-main. After that, check and update without
+# names look at them too.
+#
 # To start in a new repo, copy this file into scripts/, then run update.
 # SHARED_SCRIPTS_FROM=<folder> takes the originals from a clone's scripts/ folder, and not from GitHub.
 
 set -o pipefail
 
-cd "$(dirname "$0")" || exit 1
+cd "$(dirname "$0")/.." || exit 1
 REPO=muxify-dev/muxify-mobile
 FILES=(ios-install ios-install.mk ios-testflight ios-testflight.mk local_check.py shared-scripts)
+# A file of a skill is <skill>/<file>.
+BY_NAME=(release_risks.py good_to_ship.py green-main/SKILL.md green-main/agents/openai.yaml land-on-main/SKILL.md land-on-main/SETS.md)
 TMP=$(mktemp -d) || exit 2
 trap 'rm -rf "$TMP"' EXIT
 
 say() { printf '%s\n' "$*" >&2; }
 
+# Where a shared file is, from the root of a repo.
+place() { case "$1" in */*) echo ".agents/skills/$1" ;; *) echo "scripts/$1" ;; esac; }
+
 # The original of one file, on stdout. All files come from one commit.
 original() {
-  if [ -n "$SHARED_SCRIPTS_FROM" ]; then cat "$SHARED_SCRIPTS_FROM/$1"
-  else curl -fsS "https://raw.githubusercontent.com/$REPO/$COMMIT/scripts/$1"; fi
+  if [ -n "$SHARED_SCRIPTS_FROM" ]; then cat "$SHARED_SCRIPTS_FROM/../$(place "$1")"
+  else curl -fsS "https://raw.githubusercontent.com/$REPO/$COMMIT/$(place "$1")"; fi
 }
 
 # From git and not from the API of GitHub, which wants a token behind some gateways and counts calls without one.
@@ -36,27 +46,31 @@ newest_commit() {
   else git ls-remote "https://github.com/$REPO" refs/heads/master | cut -f1; fi
 }
 
-# The second line of a script says where it comes from, so a copy differs from its original there.
+# The second line of a script or a SKILL.md says where it comes from, so a copy differs from its original there.
 as_copy() {
-  sed "2s|^# \([a-z_.-]*\) \([0-9]*\) - .*|# \1 \2 - a copy of $REPO scripts/\1 @ ${COMMIT:0:7}; fix it there, then run scripts/shared-scripts update.|"
+  sed "2s|^\(# [a-z_.-]* [0-9]* -\) the original is \([^;]*\);.*|\1 a copy of \2 @ ${COMMIT:0:7}; fix it there, then run scripts/shared-scripts update.|"
 }
 without_origin() { sed '2s/^# [a-z_.-]* [0-9]* - .*//' "$1"; }
 
 # Writes the original in $TMP over the copy, or adds it.
 write_copy() {
-  as_copy <"$TMP/$1" >"$TMP/$1.copy" || exit 2
-  case "$1" in *.mk) ;; *) chmod 755 "$TMP/$1.copy" ;; esac
+  local to
+  to=$(place "$1")
+  as_copy <"$TMP/$1" >"$TMP/$1.copy" && mkdir -p "$(dirname "$to")" || exit 2
+  case "$1" in *.mk | */*) ;; *) chmod 755 "$TMP/$1.copy" ;; esac
   # A new file in place of the old one: bash still reads this very script from the old one.
-  mv "$TMP/$1.copy" "$1" || exit 2
+  mv "$TMP/$1.copy" "$to" || exit 2
   say "$1 is now the original of ${COMMIT:0:7}."
 }
 
-same() { [ -e "$1" ] && cmp -s <(without_origin "$1") <(without_origin "$TMP/$1"); }
+same() { [ -e "$(place "$1")" ] && cmp -s <(without_origin "$(place "$1")") <(without_origin "$TMP/$1"); }
 
-read_original() { original "$1" >"$TMP/$1" || { say "shared-scripts: could not read $1 of $REPO."; exit 2; }; }
+read_original() {
+  mkdir -p "$(dirname "$TMP/$1")" && original "$1" >"$TMP/$1" || { say "shared-scripts: could not read $1 of $REPO."; exit 2; }
+}
 
 main() {
-  local command=$1 file wanted old=0
+  local command=$1 file wanted count old=0 chosen=()
   case "$command" in check | update) ;; *) say "Use scripts/shared-scripts check, or update."; exit 2 ;; esac
   shift
   COMMIT=$(newest_commit) && [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { say "shared-scripts: could not read the newest commit of $REPO."; exit 2; }
@@ -66,14 +80,26 @@ main() {
   if [ "$command" = update ] && ! same shared-scripts; then
     write_copy shared-scripts
     rm -rf "$TMP"
-    exec ./shared-scripts update "$@"
+    exec scripts/shared-scripts update "$@"
   fi
   if [ $# -gt 0 ]; then
     for wanted; do
-      [[ " ${FILES[*]} " == *" $wanted "* ]] || { say "shared-scripts: there is no shared file $wanted."; exit 2; }
+      count=${#chosen[@]}
+      for file in "${FILES[@]}" "${BY_NAME[@]}"; do
+        case "$file" in "$wanted" | "$wanted"/*) chosen+=("$file") ;; esac
+      done
+      [ "${#chosen[@]}" -gt "$count" ] || { say "shared-scripts: there is no shared file $wanted."; exit 2; }
     done
-    FILES=("$@" shared-scripts)
+    chosen+=(shared-scripts)
+  else
+    chosen=("${FILES[@]}")
+    for file in "${BY_NAME[@]}"; do
+      # A skill counts when its folder is there, so that update adds a file that is new in it.
+      case "$file" in */*) wanted=.agents/skills/${file%%/*} ;; *) wanted=scripts/$file ;; esac
+      [ ! -e "$wanted" ] || chosen+=("$file")
+    done
   fi
+  FILES=("${chosen[@]}")
 
   # Read every original first, so that a lost connection changes nothing more.
   for file in "${FILES[@]}"; do read_original "$file"; done
@@ -84,14 +110,21 @@ main() {
     fi
     old=1
     if [ "$command" = update ]; then write_copy "$file"
-    elif [ -e "$file" ]; then say "$file differs from the original."
+    elif [ -e "$(place "$file")" ]; then say "$file differs from the original."
     else say "$file is missing. Run scripts/shared-scripts update to add it."; fi
   done
   for file in "${FILES[@]}"; do
     case "$file" in *.mk) ;; *) continue ;; esac
-    grep -qsE "^-?include (.* )?scripts/$file( |\$)" ../Makefile && continue
+    grep -qsE "^-?include (.* )?scripts/$file( |\$)" Makefile && continue
     old=1
     say "The Makefile does not have this line yet: include scripts/$file"
+  done
+  for file in "${FILES[@]}"; do
+    case "$file" in */SKILL.md) file=.claude/skills/${file%/SKILL.md} ;; *) continue ;; esac
+    [ ! -e "$file" ] || continue
+    old=1
+    if [ "$command" = update ]; then mkdir -p .claude/skills && ln -s "../../.agents/skills/${file##*/}" "$file" || exit 2
+    else say "The link $file is missing. Run scripts/shared-scripts update to add it."; fi
   done
   [ "$command" = update ] || exit "$old"
 }

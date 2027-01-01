@@ -101,7 +101,7 @@ second run is fast; `docker volume rm muxify-host-cli-cache` starts afresh.
 `make host-cli` also builds `muxify-darwin-arm64` and writes `version`, the
 line that every binary's `muxify --version` prints. `make host-cli-linux` and
 `make host-cli-darwin` build one part each, so CI builds the Linux binaries on
-Ubuntu and the Mac binary on macOS. On every push to `master`, CI checks each
+Ubuntu and the Mac binary on macOS. With each Tip Build, CI checks each
 binary against `version` and replaces the four assets of the rolling
 prerelease `cli-latest`, and moves its tag to the commit.
 
@@ -621,18 +621,20 @@ Dependency notices are bundled under
 The [release workflow](../.github/workflows/release.yml) runs on `macos-26`
 with Xcode 26.6 and publishes everything to GitHub (ADR 0078). Its `build` job
 checks out full depth, caches the pinned Ghostty build and tests Muxify. Pull
-requests, and pushes to `main`, stop there: they never read the release secrets
-or package. Default-branch builds warm the dependency cache that tags can reuse
+requests, and pushes to `master` and `main`, stop there: they never read the
+release secrets or package. Default-branch builds warm the dependency cache that tags can reuse
 (GitHub does not share tag-only caches between different tags).
 
-On a push to `master` or a `v*` tag, the `build` job then imports the "Muxify
+In a run that publishes, the `build` job then imports the "Muxify
 Release Signing" certificate into a temporary keychain, packages with
 `scripts/package-release.sh`, writes the feed with `scripts/write-feed.py`
 (`sign_update` needs macOS) and uploads the ZIP, its feed, `SHA256SUMS`,
 `build-info.json` and the release notes as the `package` artifact. Ubuntu jobs
 publish it:
 
-- **A Tip Build** comes from every push to `master`. `publish-tip` uploads its
+- **A Tip Build** comes from a commit of `master` that is good to ship, or that
+  a person chose ([Publish a Tip Build](#publish-a-tip-build)). The run refuses
+  a commit that is older than the published one. `publish-tip` uploads its
   ZIP to the rolling `tip` prerelease, moves the `tip` tag to the commit,
   points the release notes at the new ZIP, deletes all but the ten newest
   `Muxify-tip-*` ZIPs, then uploads `tip.xml` to
@@ -653,7 +655,28 @@ and `publish` share the concurrency group `appcast`. GitHub keeps only one
 pending job per group, so a queued job can be cancelled by a newer one; rerun a
 cancelled `publish` from the Actions page.
 
-To cut a Release, push its commit to `master` first, then tag it:
+#### Publish a Tip Build
+
+A push to `master` publishes nothing ([ADR 0160](adr/0160-ci-publishes-a-commit-that-is-good-to-ship.md)).
+There are two ways to publish:
+
+- **By itself.** When a full run passes on a commit, or a person marks it, it
+  gets the status `good-to-ship`, and
+  [publish-good-commit.yml](../.github/workflows/publish-good-commit.yml) starts
+  the publish.
+- **By hand**, for any commit of `master`. This shows what you risk, and asks:
+
+```sh
+make publish                  # the newest commit
+make publish COMMIT=<commit>
+```
+
+With only a browser, open the release workflow on GitHub, choose **Run
+workflow**, and give the commit. That way shows no risks.
+
+#### Cut a Release
+
+Push its commit to `master` first, then tag it:
 
 ```sh
 git push origin master
@@ -661,7 +684,7 @@ git tag v0.1.0            # or v0.1.0-beta.1
 git push origin v0.1.0
 ```
 
-The workflow can also be dispatched manually with an existing tag. It refuses
+The workflow can also be dispatched manually with an existing tag in `tag`. It refuses
 to replace an existing GitHub release; use a new tag instead.
 
 The workflow needs three repository secrets, and a job that packages fails with
@@ -676,5 +699,5 @@ the name of any that is missing:
 `make release-secrets` makes all three once, writes the public key into
 `scripts/sparkle-public-key.env`, which you commit, and prints the `gh secret
 set` commands to run (see [Feeds and release secrets](#feeds-and-release-secrets)).
-Until the public key is committed, packaging refuses to run, so `master` builds
-publish the Host CLI but no Tip Build.
+Until the public key is committed, packaging refuses to run, so a Tip Build run
+publishes the Host CLI but no app.
