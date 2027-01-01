@@ -18,6 +18,10 @@ final class NativePanes: NSView, Terminal {
         var drawn: Bool { picture.state == .live }
         private var expiry: Scheduled?
         var cover: NSView?
+        /// Where the M is centred, in this view's coordinates; nil for the Pane itself.
+        var loadingArea: CGRect? {
+            didSet { placeLoading() }
+        }
         /// Over the cover too, so that a Pane that loads or changes its size keeps its fade.
         let fade = PaneFade()
 
@@ -53,6 +57,13 @@ final class NativePanes: NSView, Terminal {
             let placeholder = PaneLoading(frame: bounds, sequence: animation)
             cover = placeholder
             addSubview(placeholder, positioned: .below, relativeTo: fade)
+            placeLoading()
+        }
+
+        private func placeLoading() {
+            guard let loading = cover as? PaneLoading else { return }
+            loading.frame = bounds
+            loading.area = loadingArea.map { loading.convert($0, from: self) }
         }
 
         func uncover(generation: Int) -> Bool {
@@ -674,13 +685,16 @@ final class NativePanes: NSView, Terminal {
         let grid = TerminalGrid(columns: layout.columns, rows: layout.rows, cell: measured.cell, origin: measured.origin)
         let none = StatusRows(above: 0, below: 0)
         guard let frames = PaneFrames(layout, zoomed: zoomed, statusRows: none, grid: grid) else { return }
+        // One Pane takes over from the M of the whole Terminal, which must not move then. Its cells do not fill the
+        // Terminal, so its own centre is higher and more to the left.
+        let isOnlyPane = zoomed != nil || layout.panes.count == 1
         for (pane, holder) in holders {
             let frame = frames[pane: pane]
             holder.isHidden = frame == nil
             guard let frame else { continue }
             holder.frame = frame
             holder.fade.frame = holder.bounds
-            (holder.cover as? PaneLoading)?.frame = holder.bounds
+            holder.loadingArea = isOnlyPane ? holder.convert(bounds, from: self) : nil
             guard let placed = layout.panes.first(where: { $0.id == pane }) else { continue }
             let cells = zoomed == pane ? CellRect(left: 0, top: 0, columns: layout.columns, rows: layout.rows) : placed.cells
             holder.resize(frame.size.padded(by: grid.origin), to: cells, scheduler: scheduler)
