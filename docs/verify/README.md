@@ -1,6 +1,6 @@
 # Muxify verification map
 
-This directory maps each user feature of Muxify to the verify suites that prove it and to the source files that those suites guard. Use it to go from changed files to the suites to run. `../scripts/pick-suites.py` reads it for you.
+This directory maps each user feature of Muxify to the verify suites that prove it and to the source files that those suites guard. Use it to go from changed files to the suites to run. `scripts/verify/pick-suites.py` reads it for you.
 
 Suites: `header_navigation`
 Guards: `scripts/verify/*`
@@ -30,7 +30,7 @@ The two lines above are for the harness itself. `make test` checks the runner, t
 
 ## Feature entry contract
 
-Each feature file starts with an H1, one paragraph, a `Suites:` line and a `Guards:` line. `Guards:` lists fnmatch globs from the repo root; `*` also matches `/`. Then come exactly four H2s in this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with the verify harness`, `Gotchas`. Run `../scripts/pick-suites.py --check` after you add or rename a suite: it fails when a suite is in no feature file.
+Each feature file starts with an H1, one paragraph, a `Suites:` line and a `Guards:` line. `Guards:` lists fnmatch globs from the repo root; `*` also matches `/`. Then come exactly four H2s in this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with the verify harness`, `Gotchas`. Run `scripts/verify/pick-suites.py --check` after you add or rename a suite: it fails when a suite is in no feature file.
 
 ## Features
 

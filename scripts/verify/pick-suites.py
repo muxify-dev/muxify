@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Names the verify suites that guard the changed files, from the feature map in ../features/.
+"""Names the verify suites that guard the changed files, from the feature map in docs/verify/.
 
     pick-suites.py              suites for the files changed against master, committed or not
     pick-suites.py PATH ...     suites for these repo-relative paths
@@ -19,9 +19,8 @@ import re
 import subprocess
 import sys
 
-SKILL = pathlib.Path(__file__).resolve().parents[1]
-REPO = SKILL.parents[2]
-FEATURES = SKILL/'features'
+REPO = pathlib.Path(__file__).resolve().parents[2]
+FEATURES = REPO/'docs/verify'
 SUITES = REPO/'scripts/verify/suites'
 
 
