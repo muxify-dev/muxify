@@ -25,6 +25,10 @@
 # At the end of every run that started suites, it writes last-run.json in its state folder: the time, the master
 # commit, passed or failed, and the run id. `make full-run-status` reads it.
 #
+# It shows its result to everybody as the commit status "good-to-ship" (scripts/good_to_ship.py): pending while it
+# runs, success after a pass, failure with a link to the issue. When a run on another computer has the claim, this one
+# exits with 75. A limited or a dry run writes no status, and a run that cannot reach GitHub goes on without it.
+#
 # tmux: the suites talk to a throwaway tmux server of their own (Sandbox). This script also removes TMUX and
 # TMUX_PANE, so no command can reach the server of the user.
 #
@@ -87,6 +91,33 @@ open_issue() {
     --jq "map(select(.title == \"$TITLE\"))[0].number // empty" 2>/dev/null
 }
 
+good_to_ship() { (cd "$TREE" && python3 -I scripts/good_to_ship.py "$@"); }
+
+# Takes the claim on the commit and keeps it while this script lives: a claim ends an hour after its last renewal.
+# 75 when another run has the claim.
+claimed=
+heartbeat=
+take_claim() {
+  local result
+  [ -z "${MUXIFY_FULL_RUN_SUITES:-}${SUITE:-}${MUXIFY_FULL_RUN_DRY_RUN:-}" ] || return 0
+  good_to_ship claim
+  result=$?
+  [ "$result" != 3 ] || return 75
+  [ "$result" = 0 ] || { say "No claim, so this run writes no good-to-ship status."; return 0; }
+  claimed=$1
+  (while sleep 1200 && kill -0 $$ 2>/dev/null; do good_to_ship claim >/dev/null; done) &
+  heartbeat=$!
+}
+
+# good, release, or red <issue>: ends the claim, when this run has one.
+end_claim() {
+  [ -n "$claimed" ] || return 0
+  pkill -P "$heartbeat"
+  kill "$heartbeat" 2>/dev/null
+  good_to_ship "$1" "$claimed" "${@:2}" || say "The good-to-ship status of ${claimed:0:12} is not written."
+  claimed=
+}
+
 # The lock is a folder: mkdir makes it, or fails when it is there, in one step.
 # A lock whose process is gone is from a run that a crash stopped.
 if [ -z "${MUXIFY_FULL_RUN_FROM_RUN:-}" ]; then
@@ -100,7 +131,7 @@ if [ -z "${MUXIFY_FULL_RUN_FROM_RUN:-}" ]; then
     mkdir "$STATE/lock" || exit 1
   fi
   echo $$ >"$STATE/lock/pid"
-  trap 'rm -rf "$STATE/lock"' EXIT
+  trap 'end_claim release; rm -rf "$STATE/lock"' EXIT
 fi
 
 # Returns when no `make verify` of an agent runs; 75 after WAIT seconds.
@@ -161,13 +192,16 @@ open(path, 'w').write(json.dumps(record, indent=2) + '\n')
 PY
 }
 
+# Sets $issue to the number of the issue.
 report_failure() {
-  local number
-  number=$(open_issue)
-  if [ -n "$number" ]; then
-    gh_write issue comment "$number" --body "$(body "$@")"
+  local url
+  issue=$(open_issue)
+  if [ -n "$issue" ]; then
+    gh_write issue comment "$issue" --body "$(body "$@")"
   else
-    gh_write issue create --title "$TITLE" --body "$(body "$@")"
+    url=$(gh_write issue create --title "$TITLE" --body "$(body "$@")")
+    echo "$url"
+    issue=${url##*/}
   fi
 }
 
@@ -195,6 +229,7 @@ else
   prepare
   status=$?
   [ "$status" = 0 ] || { echo "no full run now: exit $status"; exit "$status"; }
+  take_claim "$(git -C "$TREE" rev-parse HEAD)" || exit $?
   before=$(newest_run)
   (cd "$TREE" && make verify-all) >"$STATE/last.log" 2>&1
   status=$?
@@ -211,7 +246,9 @@ write_record "$commit" "$status" "$run"
 report_flaky "$commit" "$run"
 if [ "$status" = 0 ]; then
   report_pass "$commit"
+  end_claim good
 else
   report_failure "$commit" "$status" "$run" "$STATE/last.log"
+  if [ -n "$issue" ]; then end_claim red "$issue"; else end_claim release; fi
 fi
 exit "$status"

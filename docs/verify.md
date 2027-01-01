@@ -19,6 +19,10 @@ A check that uses a fake hover (`sandbox.act('hover', ...)`) can fail while the 
 
 AGENTS.md also requires `make build` and `make test` to pass when a feature is done. After the rebase onto `master` and the push, `make local-check` runs `make test` again and posts the status `local/macos` that the PR waits for.
 
+## Full run
+
+`make full-run` reports itself: it claims the newest commit of `master`, and when it ends it writes the commit status `good-to-ship` and the issue "Full verify failed on master". Run it as a background task, on an idle Mac: it waits up to 3.5 hours while another `make verify` runs. `python3 -I scripts/good_to_ship.py last-good` names the newest commit that passed.
+
 ## Launch
 
 Run every command from the repo root, without `TMUX` and `TMUX_PANE`:
