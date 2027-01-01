@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# release_risks.py 2 - a copy of muxify-dev/muxify-mobile scripts/release_risks.py @ 788e364; fix it there, then run scripts/shared-scripts update.
+# release_risks.py 4 - a copy of muxify-dev/muxify-mobile scripts/release_risks.py @ 7d0ab27; fix it there, then run scripts/shared-scripts update.
 """Shows what you risk when you release a commit. It decides nothing: a commit with no full run can go out too.
 
     python3 -I scripts/release_risks.py [<commit>]         the risks of the commit, HEAD without one
@@ -7,7 +7,8 @@
                                                            A commit that is good to ship needs no question: one line says why
 
     FULL RUN     the commit status good-to-ship, where the repository has one
-    CI           the checks of this commit on GitHub
+    CI           the checks of this commit on GitHub, and those of its pull request when both have the same files: a merge makes
+                 a new commit, and the checks stay on the old one
     NOT TESTED   what landed after the last commit that passed the full run, or else after the last version tag, or else
                  the last 50 landings
     LEFT RED     the failed checks that those pull requests name
@@ -42,9 +43,12 @@ query($owner: String!, $repo: String!, $oid: GitObjectID!, $context: String!, $a
 }"""
 CHECKS = """
 query($owner: String!, $repo: String!, $oid: GitObjectID!) {
-  repository(owner: $owner, name: $repo) { object(oid: $oid) { ... on Commit { statusCheckRollup { contexts(first: 100) {
-    nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }
-}"""
+  repository(owner: $owner, name: $repo) { object(oid: $oid) { ... on Commit { ...checked
+    associatedPullRequests(first: 1) { nodes { commits(last: 1) { nodes { commit { ...checked } } } } } } } }
+}
+fragment checked on Commit { tree { oid } statusCheckRollup { contexts(first: 100) {
+  nodes { __typename ... on CheckRun { name status conclusion checkSuite { workflowRun { workflow { name } } } }
+          ... on StatusContext { context state } } } } }"""
 
 
 class Unknown(Exception):
@@ -59,6 +63,20 @@ def run(*command):
     if done.returncode:
         raise Unknown((done.stderr.strip().splitlines() or ['%s failed' % command[0]])[0])
     return done.stdout.strip()
+
+
+def results(commit):
+    rollup = commit['statusCheckRollup']
+    for node in rollup['contexts']['nodes'] if rollup else []:
+        if node['__typename'] == 'StatusContext':
+            name, result = node['context'], node['state']
+        else:
+            # Two workflows can have a job of the same name, and one that passed must not hide the other.
+            workflow = (node['checkSuite'] or {}).get('workflowRun')
+            name = '%s / %s' % (workflow['workflow']['name'], node['name']) if workflow else node['name']
+            result = node['conclusion'] or 'PENDING'
+        if name != GOOD and result not in ('SKIPPED', 'NEUTRAL'):
+            yield name, {'SUCCESS': 'passed', 'PENDING': 'running', 'EXPECTED': 'running', 'CANCELLED': 'cancelled'}.get(result, 'failed')
 
 
 class GitHub:
@@ -84,18 +102,19 @@ class GitHub:
             if not page['pageInfo']['hasNextPage']:
                 break
             after = {'after': page['pageInfo']['endCursor']}
+        if not found:
+            raise Unknown('GitHub shows no history of this commit')
         return found
 
     def checks(self, sha):
-        """(name, result) of each check of the commit. The result is passed, failed or running."""
-        rollup = self.ask(CHECKS, oid=sha)['statusCheckRollup']
-        for node in rollup['contexts']['nodes'] if rollup else []:
-            if node['__typename'] == 'StatusContext':
-                name, result = node['context'], node['state']
-            else:
-                name, result = node['name'], node['conclusion'] or 'PENDING'
-            if name != GOOD and result not in ('SKIPPED', 'NEUTRAL'):
-                yield name, {'SUCCESS': 'passed', 'PENDING': 'running', 'EXPECTED': 'running'}.get(result, 'failed')
+        """(name, result) of each check that ran on the files of the commit. The result is passed, failed, running or cancelled."""
+        commit = self.ask(CHECKS, oid=sha)
+        own = list(results(commit))
+        # The commit's own result is newer than the pull request's, but a cancelled one is no result: the next merge cancels the run of this one.
+        ended = {name for name, result in own if result != 'cancelled'}
+        return own + [(name, result) for pull in commit['associatedPullRequests']['nodes'] for node in pull['commits']['nodes']
+                      if node['commit']['tree'] == commit['tree']
+                      for name, result in results(node['commit']) if name not in ended]
 
     def issues(self):
         found = json.loads(run('gh', 'issue', 'list', '--state', 'open', '--limit', '200', '--json', 'number,title,labels'))
@@ -132,7 +151,7 @@ def known(read):
         return read(), None
     except Unknown as unknown:
         return None, 'not known: %s' % unknown
-    except (ValueError, LookupError, TypeError):
+    except (ValueError, LookupError, TypeError, AttributeError):
         # gh can succeed with a page of a proxy, or with data of another shape. That must not stop a release.
         return None, 'not known: GitHub gave an answer that nobody can read'
 
@@ -155,7 +174,7 @@ def full_run(history):
                  'the last one that passed is %s, %d commits back' % (history[good]['sha'][:9], good))
     red = next((commit for commit in history[1:good] if commit['full_run'] and commit['full_run']['state'] == 'FAILURE'), None)
     if red:
-        lines.append('a later one FAILED on %s: %s' % (red['sha'][:9], red['full_run']['description']))
+        lines.append('%s FAILED on %s: %s' % ('the last one before it' if good is None else 'a later one', red['sha'][:9], red['full_run']['description']))
     return lines
 
 
@@ -175,7 +194,7 @@ def not_tested(history, checkout):
 def left_red(commit):
     body = re.sub(r'<!--.*?-->|```.*?```', '', (commit['pull'] or {}).get('body') or '', flags=re.S)
     return ['#%d %s' % (commit['pull']['number'], re.sub(r'[*]+', '', line).strip(' -')) for line in body.splitlines()
-            if re.match(r'[\s*-]*Left red:(?![\s*]*none\b)', line, re.I)]
+            if re.match(r'[\s*-]*Left red:(?![\s*`]*none\b)', line, re.I)]
 
 
 def door(commit):
@@ -196,9 +215,12 @@ def landings(history, checkout):
 
 def checks(results):
     if not results:
-        return ['not known: no check ran on this commit']
-    lines = ['%s: %s' % (word, ', '.join(sorted(name for name, each in results if each == result)))
-             for result, word in (('failed', 'FAILED'), ('running', 'still running')) if any(each == result for _, each in results)]
+        return ['not known: no check ran on this commit, or on a pull request with the same files']
+    # A newer push or a lost machine cancels a run. That tells nothing when the same check came to an end in another run.
+    ended = {name for name, result in results if result != 'cancelled'}
+    results = [(name, result) for name, result in results if result != 'cancelled' or name not in ended]
+    lines = ['%s: %s' % (word, ', '.join(sorted({name for name, each in results if each == result})))
+             for result, word in (('failed', 'FAILED'), ('running', 'still running'), ('cancelled', 'not known, cancelled')) if any(each == result for _, each in results)]
     return lines or ['passed: ' + ', '.join(sorted({name for name, _ in results}))]
 
 
