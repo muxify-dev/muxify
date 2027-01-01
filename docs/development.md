@@ -145,8 +145,9 @@ directory. It downloads that commit's exact Zig compiler with a SHA-256 check
 and installs Xcode's Metal Toolchain if missing. It applies
 `scripts/ghostty-patches/host-managed-io.patch` to a copy in
 `vendor/ghostty-src/patched`, so the checkout stays clean, and builds the copy.
-The patch lets the app give a Surface its bytes, and keeps `login` from printing
-"Last login" in a new terminal.
+The patch lets the app give a Surface its bytes, keeps `login` from printing
+"Last login" in a new terminal, and keeps cells of random colours out of the
+first picture of a new terminal.
 It stops where the patch does not apply. `build-info.json` records the hash of
 the patch: `make setup` builds the library again when the patch changed, and
 release packaging refuses a library with another hash. The library, terminfo, themes,
