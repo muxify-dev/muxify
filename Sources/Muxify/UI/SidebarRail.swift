@@ -29,10 +29,9 @@ struct SidebarRail: View {
     let store: WorkspaceStore
     let peekWidth: CGFloat
     @State private var pointer = RailPointer()
-    @State private var cells = HoverPointer<QuickSwitchTarget>()
     fileprivate static let cellSpacing: CGFloat = 4
 
-    private var hovered: QuickSwitchTarget? { cells.item }
+    private var hovered: QuickSwitchTarget? { pointer.cells.item }
 
     private var location: QuickSwitchTarget? {
         store.shownSidebarMode == .board ? store.board.activeTopic?.quickSwitchTarget
@@ -69,7 +68,7 @@ struct SidebarRail: View {
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                     if let target = item.quickSwitchTarget {
                                         boardCell(item, hint: index + 1, board: board)
-                                            .modifier(CellPosition(target: target, cells: cells))
+                                            .modifier(CellPosition(target: target, pointer: pointer))
                                     }
                                 }
                                 let opened = board.openBelowBenchLine
@@ -78,7 +77,7 @@ struct SidebarRail: View {
                                 }
                                 ForEach(opened, id: \.self) { target in
                                     openedCell(target, board: board)
-                                        .modifier(CellPosition(target: target, cells: cells))
+                                        .modifier(CellPosition(target: target, pointer: pointer))
                                 }
                             } else if board.sessionsEnabled {
                                 ForEach(Array(store.sessions.enumerated()), id: \.element.id) { index, session in
@@ -90,12 +89,11 @@ struct SidebarRail: View {
                                         SessionCardMenu(store: store, state: state).body
                                     }
                                     .equatable()
-                                    .modifier(CellPosition(target: .session(session.id), cells: cells))
+                                    .modifier(CellPosition(target: .session(session.id), pointer: pointer))
                                 }
                             }
                         }
                     }
-                    .onSidebarHover(gap: Self.cellSpacing) { if !$0, board.mode == .board { cells.leave() } }
                     .padding(.vertical, 4)
                     .frame(maxWidth: .infinity)
                 }
@@ -110,10 +108,12 @@ struct SidebarRail: View {
         .contentShape(Rectangle())
         .onSidebarHover { pointer.overRail($0, store: store) }
         .onChange(of: store.sidebarPeek) { _, peek in
-            if peek == .closed {
-                cells.leave()
-                pointer.panelClosed()
-            }
+            pointer.peekChanged(to: peek)
+        }
+        // In Sessions the peek goes back to the Location when no cell has the pointer, so there the last cell stays.
+        .onChange(of: store.shownSidebarMode, initial: true) { old, mode in
+            if old != mode { pointer.clearMarks() }
+            pointer.cards.onEnter = mode == .board ? { [cells = pointer.cells] in cells.clear() } : nil
         }
         .onChange(of: store.palette.isOpen) { _, open in
             guard open else { return }
@@ -192,11 +192,11 @@ private struct RailHost: Equatable {
 
 private struct CellPosition: ViewModifier {
     let target: QuickSwitchTarget
-    let cells: HoverPointer<QuickSwitchTarget>
+    let pointer: RailPointer
 
     func body(content: Content) -> some View {
         content
-            .onSidebarHover(gap: SidebarRail.cellSpacing) { if $0 { cells.enter(target) } }
+            .onSidebarHover(gap: SidebarRail.cellSpacing) { if $0 { pointer.enterCell(target) } }
             .id(target)
     }
 }

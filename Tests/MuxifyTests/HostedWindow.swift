@@ -105,11 +105,14 @@ final class HostedWindow {
     }
 
     /// Every element of the window, depth first.
-    var elements: [Element] {
+    var elements: [Element] { Self.elements(of: window) }
+
+    /// Every element of `window`, such as a child panel of a hosted window.
+    static func elements(of window: NSWindow) -> [Element] {
         var found: [Element] = []
         func walk(_ object: NSObject, depth: Int) {
             guard depth < 60 else { return }
-            if object !== window { found.append(element(object)) }
+            if object !== window { found.append(element(object, in: window)) }
             for child in object.value(forKey: "accessibilityChildren") as? [NSObject] ?? [] { walk(child, depth: depth + 1) }
         }
         walk(window, depth: 0)
@@ -122,7 +125,7 @@ final class HostedWindow {
     /// The elements whose identifier starts with `prefix`.
     func elements(prefix: String) -> [Element] { elements.filter { $0.identifier.hasPrefix(prefix) } }
 
-    private func element(_ object: NSObject) -> Element {
+    private static func element(_ object: NSObject, in window: NSWindow) -> Element {
         func string(_ key: String) -> String {
             guard object.responds(to: NSSelectorFromString(key)) else { return "" }
             let value = object.value(forKey: key)
