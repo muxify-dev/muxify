@@ -14,7 +14,10 @@ public struct ScreenRead: Hashable, Sendable {
     /// Send on one line so tmux cannot send Pane output between the captures.
     public var commands: [String] {
         let target = "-t \(pane.rawValue)"
-        return ["refresh-client -A '\(pane.rawValue):continue'",
+        // `off` and `on` make tmux send from the screen that it has now, and not from where it stopped for this client,
+        // which tmux 3.8a leaves behind when the client leaves the Pane's Session. They do not end a pause.
+        let fromNow = ["off", "on", "continue"].map { "-A '\(pane.rawValue):\($0)'" }.joined(separator: " ")
+        return ["refresh-client \(fromNow)",
                 "display-message -p \(target) '\(PaneScreen.stateFormat)'",
                 "capture-pane -p -e -J \(target) -S -\(Self.historyLines) -E -1",
                 "capture-pane -p -e -J \(target)",

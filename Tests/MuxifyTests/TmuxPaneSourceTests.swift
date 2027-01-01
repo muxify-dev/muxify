@@ -173,6 +173,36 @@ final class TmuxPaneSourceTests: XCTestCase {
         await eventually("no newest screen", timeout: 30) { self.screens(of: id).count > 1 && self.text(of: id).contains("NEWEST") }
     }
 
+    /// tmux drops the output that waits for a client when the client leaves the Pane's Session. In 3.8a it then goes on
+    /// from before the dropped bytes, so each new output is old text, and the newest characters come one key late.
+    func testTypedTextIsNotLateAfterTheSourceLeftAPrintingPaneAndCameBack() async throws {
+        let stop = directory.appendingPathComponent("stop").path
+        let window = try start("yes & while [ ! -e \(stop) ]; do sleep 0.1; done; kill $!; wait; clear; printf 'quiet\\n'; exec cat")
+        let other = try start("exec sleep 1000")
+        let printing = try pane(window.rawValue), still = try pane(other.rawValue)
+        for _ in 0..<6 {
+            events = []
+            source.show(window, columns: 80, rows: 24)
+            await eventually("no output of the printing Pane") {
+                self.events.contains { if case .output(printing, _) = $0 { true } else { false } }
+            }
+            events = []
+            source.show(other, columns: 80, rows: 24)
+            await eventually("no screen of the other Window") { !self.screens(of: still).isEmpty }
+        }
+        XCTAssertTrue(FileManager.default.createFile(atPath: stop, contents: nil))
+        try await printed("quiet", in: printing)
+        events = []
+        source.show(window, columns: 80, rows: 24)
+        await eventually("no screen of the Pane") { self.text(of: printing).contains("quiet") }
+
+        for letter in ["h", "e", "l", "l", "o"] { try server.run(["send-keys", "-t", printing.rawValue, "-l", letter]) }
+        try await printed("hello", in: printing)
+        await eventually("tmux has the typed text, and the Surface got \(text(of: printing).suffix(40).debugDescription)") {
+            self.text(of: printing).hasSuffix("hello")
+        }
+    }
+
     func testACharacterCutBetweenTwoOutputsAndASequenceCutAtTheScreenComeWhole() async throws {
         let go = directory.appendingPathComponent("go").path
         let wait = "while [ ! -e \(go)$n ]; do sleep 0.1; done"
