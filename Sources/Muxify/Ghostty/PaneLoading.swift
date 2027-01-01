@@ -36,6 +36,11 @@ final class PaneLoading: NSView {
     }
 
     let sequence: Sequence
+    /// The area to centre the picture in, in this view's coordinates; nil for the view itself. A picture that this view
+    /// would cut off there goes to the centre of the view.
+    var area: CGRect? {
+        didSet { if area != oldValue { needsDisplay = true } }
+    }
     var hasNotice = false {
         didSet { if hasNotice != oldValue { needsDisplay = true } }
     }
@@ -67,30 +72,40 @@ final class PaneLoading: NSView {
         tick = sequence.scheduler.after(delay) { [weak self] in self?.step() }
     }
 
-    func text(reduced: Bool) -> String {
+    /// The text of this moment, and where it goes.
+    func picture(reduced: Bool) -> (text: String, rect: CGRect) {
+        if let area {
+            let text = text(reduced: reduced, in: area), rect = rect(of: text, in: area)
+            if bounds.contains(rect) { return (text, rect) }
+        }
+        let text = text(reduced: reduced, in: bounds)
+        return (text, rect(of: text, in: bounds))
+    }
+
+    private func text(reduced: Bool, in area: CGRect) -> String {
         let cell = ("M" as NSString).size(withAttributes: [.font: font])
-        let columns = max(0, Int(bounds.width / cell.width))
-        let rows = max(0, Int(bounds.height / ceil(cell.height)))
+        let columns = max(0, Int(area.width / cell.width))
+        let rows = max(0, Int(area.height / ceil(cell.height)))
         if hasNotice, columns < LoadingAnimation.columns || rows < LoadingAnimation.rows { return "" }
         let time = sequence.elapsed
         return reduced ? LoadingAnimation.still(at: time, columns: columns, rows: rows)
             : sequence.animation.presentationFrame(at: time, columns: columns, rows: rows)
     }
 
-    func drawingRect(for text: String) -> CGRect {
+    private func rect(of text: String, in area: CGRect) -> CGRect {
         let cell = ("M" as NSString).size(withAttributes: [.font: font])
         let logo = text.contains("\n")
         let width = CGFloat(logo ? LoadingAnimation.columns : text.count) * cell.width
         let height = CGFloat(logo ? LoadingAnimation.rows : 1) * ceil(cell.height)
-        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+        return CGRect(x: area.midX - width / 2, y: area.midY - height / 2, width: width, height: height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let theme = GhosttyRuntime.shared.theme
         (theme?.background ?? .textBackgroundColor).setFill()
         bounds.fill()
-        let frame = text(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) as NSString
+        let picture = picture(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: theme?.foreground ?? NSColor.labelColor]
-        frame.draw(at: drawingRect(for: frame as String).origin, withAttributes: attributes)
+        (picture.text as NSString).draw(at: picture.rect.origin, withAttributes: attributes)
     }
 }

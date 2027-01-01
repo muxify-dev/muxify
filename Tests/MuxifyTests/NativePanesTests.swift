@@ -92,12 +92,12 @@ final class NativePanesTests: NativePanesTestCase {
         let first = try XCTUnwrap(views.first)
         let last = try XCTUnwrap(views.last)
         XCTAssertIdentical(first.sequence, last.sequence)
-        let still = first.text(reduced: true)
+        let still = first.picture(reduced: true).text
         XCTAssertEqual(still.split(separator: "\n").count, 13)
         scheduler.advance(by: .milliseconds(400))
-        XCTAssertNotEqual(still.last, last.text(reduced: true).last)
-        XCTAssertEqual(still.dropLast(), last.text(reduced: true).dropLast())
-        XCTAssertEqual(first.text(reduced: false), last.text(reduced: false))
+        XCTAssertNotEqual(still.last, last.picture(reduced: true).text.last)
+        XCTAssertEqual(still.dropLast(), last.picture(reduced: true).text.dropLast())
+        XCTAssertEqual(first.picture(reduced: false).text, last.picture(reduced: false).text)
         let bitmap = try XCTUnwrap(first.bitmapImageRepForCachingDisplay(in: first.bounds))
         first.cacheDisplay(in: first.bounds, to: bitmap)
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
@@ -106,7 +106,7 @@ final class NativePanesTests: NativePanesTestCase {
         evidence.lifetime = .keepAlways
         add(evidence)
         first.frame.size = CGSize(width: 210, height: 30)
-        XCTAssertFalse(first.text(reduced: false).contains("\n"))
+        XCTAssertFalse(first.picture(reduced: false).text.contains("\n"))
         source.onEvent(.screenLate(left, reason: nil))
         XCTAssertTrue(views.contains { $0.hasNotice })
         panes.close()
@@ -123,7 +123,7 @@ final class NativePanesTests: NativePanesTestCase {
             for view in covers {
                 XCTAssertEqual(view.frame, view.superview?.bounds)
                 for reduced in [true, false] {
-                    let rect = view.drawingRect(for: view.text(reduced: reduced))
+                    let rect = view.picture(reduced: reduced).rect
                     XCTAssertEqual(rect.midX, view.bounds.midX, accuracy: 0.01)
                     XCTAssertEqual(rect.midY, view.bounds.midY, accuracy: 0.01)
                 }
@@ -131,12 +131,49 @@ final class NativePanesTests: NativePanesTestCase {
         }
     }
 
+    func testLoadingStaysInPlaceWhenTheLayoutOfOnePaneComes() throws {
+        // The view is not a whole number of cells. A Window with fewer cells is one whose size another Client holds.
+        for (index, (height, fewer, zoomed)) in [(507.0, 0, false), (507, 2, false), (507, 2, true), (215, 0, false)].enumerated() {
+            panes.frame.size = CGSize(width: 803, height: height)
+            panes.show(try XCTUnwrap(WindowID(rawValue: "@\(index + 2)")))
+            scheduler.advance(by: NativePanes.switchLimit)
+            let before = try loadingPicture()
+            let grid = try XCTUnwrap(panes.grid)
+            let (columns, rows) = (grid.columns - fewer, grid.rows - fewer)
+            let size = "\(columns)x\(rows),0,0"
+            let cells = zoomed ? "\(size){20x\(rows),0,0,1,\(columns - 21)x\(rows),21,0,2}" : "\(size),1"
+            source.onEvent(.layout(try XCTUnwrap(WindowLayout("0000,\(cells)")), zoomed: zoomed ? left : nil, active: left))
+            let after = try loadingPicture()
+            XCTAssertEqual(after.text, before.text)
+            XCTAssertEqual(after.rect, before.rect)
+        }
+    }
+
+    func testLoadingIsNotCutOffInAWindowMuchSmallerThanTheTerminal() throws {
+        scheduler.advance(by: NativePanes.switchLimit)
+        source.onEvent(.layout(try XCTUnwrap(WindowLayout("0000,40x14,0,0,1")), zoomed: nil, active: left))
+        let view = try XCTUnwrap(descendants(of: panes).compactMap { $0 as? PaneLoading }.first)
+        let picture = view.picture(reduced: true)
+        XCTAssertTrue(view.bounds.contains(picture.rect))
+        XCTAssertEqual(picture.rect.midX, view.bounds.midX, accuracy: 0.01)
+        XCTAssertEqual(picture.rect.midY, view.bounds.midY, accuracy: 0.01)
+    }
+
+    /// The one loading picture on the screen, and where it is in the Terminal.
+    private func loadingPicture() throws -> (text: String, rect: CGRect) {
+        let views = descendants(of: panes).compactMap { $0 as? PaneLoading }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        XCTAssertEqual(views.count, 1)
+        let view = try XCTUnwrap(views.first)
+        let picture = view.picture(reduced: true)
+        return (picture.text, view.convert(picture.rect, to: panes))
+    }
+
     func testVisibleLoadingFinishesOnceAcrossLayoutAndDoesNotHoldInput() async throws {
         scheduler.advance(by: NativePanes.switchLimit)
         var finished = false
         panes.onDrawn = { _ in finished = true }
         let whole = try XCTUnwrap(descendants(of: panes).compactMap { $0 as? PaneLoading }.first)
-        _ = whole.text(reduced: false)
+        _ = whole.picture(reduced: false).text
         scheduler.advance(by: .milliseconds(150))
         try layout()
         let covers = descendants(of: panes).compactMap { $0 as? PaneLoading }
@@ -178,7 +215,7 @@ final class NativePanesTests: NativePanesTestCase {
         XCTAssertEqual(source.sent.map(\.pane), [right])
         XCTAssertIdentical(hosting.firstResponder, surfaces[1])
         let waiting = try XCTUnwrap(descendants(of: panes).compactMap { $0 as? PaneLoading }.first)
-        _ = waiting.text(reduced: false)
+        _ = waiting.picture(reduced: false).text
         scheduler.advance(by: .milliseconds(400))
         XCTAssertEqual(descendants(of: panes).filter { $0.identifier?.rawValue == "native-pane-loading" }.count, 1)
         var finished = false
