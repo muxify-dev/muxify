@@ -89,8 +89,8 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
 
     /// Sends the line of `batch` and returns the Pane's mark after it.
     @discardableResult
-    private func send(_ batch: KeyBatch, runsBinding: Bool = false) throws -> PaneMark? {
-        let replies = try XCTUnwrap(client).run(outbox.line(for: batch, runsBinding: runsBinding))
+    private func send(_ batch: KeyBatch, runsBinding: Bool = false, options: String? = nil) throws -> PaneMark? {
+        let replies = try XCTUnwrap(client).run(outbox.line(for: batch, runsBinding: runsBinding, options: options))
         return replies.last.flatMap(PaneMark.init)
     }
 
@@ -145,6 +145,35 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
         XCTAssertEqual(try send(batch)?.number, batch.number)
         try expect("second", "a")
         try expect("first", "")
+    }
+
+    func testAKeyIsNotTypedOnceTheOptionsOfItsSessionChanged() throws {
+        let first = try pane("first")
+        try tmux("bind-key", "-T", "a,}#b", "Any", "set-option", "-ga", "@ran", "k")
+        try tmux("set-option", "-g", "prefix2", "C-,")
+        let client = try attach()
+        let up = PaneInput.keys([TmuxKey(special: .up)!])
+        let options = { try client.run("display-message -p '\(KeyLane.optionsFormat)'").last ?? "" }
+
+        let root = try options()
+        try send(put(up, for: first), options: root)
+        try tmux("set-option", "key-table", "a,}#b")
+        let stale = put(up, for: first)
+        let later = put(keys("x"), for: first)
+        let replies = try client.run(outbox.line(for: stale, runsBinding: false, options: root))
+        XCTAssertEqual(replies.first, KeyLane.stale)
+        XCTAssertEqual(try send(later)?.number, 1)
+        let (batches, burns) = outbox.takeBack(stale.number, on: first)
+        XCTAssertEqual(batches.map(\.input), [stale.input, later.input])
+        XCTAssertEqual(burns.map(\.number), [later.number])
+        for burn in burns { _ = try client.run(outbox.line(for: burn)) }
+        try send(stale, options: root)
+
+        let labels = try options()
+        try send(put(keys("y"), for: first), options: labels)
+        try send(put(up, for: first), runsBinding: true, options: root)
+        try expect("first", "\u{1b}[Ay")
+        XCTAssertEqual(try tmux("show-options", "-gqv", "@ran"), "")
     }
 
     func testABatchDoesNotPassOneThatTmuxSkipped() throws {
@@ -268,7 +297,7 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
         }
         XCTAssertEqual(table.next(after: prefix, in: "root"), .waits("prefix"))
         XCTAssertEqual(table.next(after: TmuxKey(special: .up)!, in: "prefix"), .repeats("prefix"))
-        XCTAssertEqual(table.next(after: key("c"), in: "prefix"), .root)
+        XCTAssertEqual(table.next(after: key("c"), in: "prefix"), .start)
         XCTAssertFalse(table.binds(key("c")))
         XCTAssertFalse(table.binds(TmuxKey(special: .up)!))
     }

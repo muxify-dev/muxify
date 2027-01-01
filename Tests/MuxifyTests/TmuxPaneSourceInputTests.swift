@@ -97,6 +97,67 @@ extension TmuxPaneSourceTests {
         await expectTyped("z", in: "first")
     }
 
+    /// What tmux-fingers does: its keys are in a table of its own, and no key is the prefix until it ends.
+    func testAToolThatSetsTheKeyTableOfItsSessionGetsTheKeys() async throws {
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "-T", "labels", "a", "set-option", "-ga", "@ran", "a"])
+        try server.run(["bind-key", "-T", "labels", "p", "command-prompt"])
+        try server.run(["bind-key", "-T", "labels", "Escape", "set-option -ga @ran e ; set-option -u key-table ; set-option -g prefix C-b"])
+        try server.run(["bind-key", "F", "set-option -g prefix None ; set-option key-table labels"])
+        try server.run(["bind-key", "y", "set-option", "-ga", "@ran", "y"])
+        await attach(window)
+
+        // At once, so before tmux says that the option changed.
+        type([prefix, key("F"), key("a"), key(.escape), prefix, key("y")], into: id)
+        await eventually("the keys did not run the tool's bindings") { (try? self.value("#{@ran}")) == "aey" }
+
+        // A binding that opens a screen runs only when the source itself knows the table.
+        type([prefix, key("F")], into: id)
+        await eventually("the source did not read the table") {
+            self.type([self.key("p")], into: id)
+            return self.screenCommands.last == "command-prompt"
+        }
+        type([key(.escape), prefix, key("y"), key("z")], into: id)
+        await eventually("the prefix did not come back") { (try? self.value("#{@ran}")) == "aeyey" }
+        await expectTyped("z", in: "first")
+    }
+
+    /// tmux tells of an option up to a second late, and a tool sets the table and the prefix one after the other.
+    func testKeysTypedBeforeTmuxTellsOfTheNewOptionsAreReadByThem() async throws {
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "-T", "labels", "Any", "set-option", "-ga", "@ran", "k"])
+        try server.run(["bind-key", "y", "set-option", "-ga", "@ran", "y"])
+        for (round, state) in [("None", "labels"), ("None", "root"), ("C-b", "labels")].enumerated() {
+            // The source reads `set-clipboard` with the two, so it tells when the source knows them.
+            let mayCopy = round % 2 == 0
+            try server.run(["set-option", "-g", "prefix", state.0, ";", "set-option", "-g", "key-table", state.1, ";",
+                            "set-option", "-s", "set-clipboard", mayCopy ? "on" : "off"])
+            if round == 0 { await attach(window) }
+            await eventually("the source did not read \(state)") { self.source.programsMayCopy == mayCopy }
+            try server.run(["set-option", "-g", "prefix", "C-b"])
+            try server.run(["set-option", "-g", "key-table", "root"])
+            type([key(.up), key("a"), prefix, key("y"), key(.up), key("b")], into: id)
+            let ran = String(repeating: "y", count: round + 1)
+            await eventually("the prefix did not work after \(state)") { (try? self.value("#{@ran}")) == ran }
+            await expectTyped(String(repeating: "\u{1b}[Aa\u{1b}[Ab", count: round + 1), in: "first")
+        }
+    }
+
+    func testAnotherSessionStartsItsKeysInItsOwnTable() async throws {
+        let (window, _) = try await startReader()
+        let other = try start(reader("second"))
+        let second = try pane(other.rawValue)
+        try await reading("second", in: second)
+        try server.run(["bind-key", "-T", "labels", "Any", "set-option", "-ga", "@ran", "k"])
+        try server.run(["set-option", "-t", window.rawValue, "key-table", "labels"])
+        await attach(window)
+        source.show(other, columns: 80, rows: 24)
+        await eventually("no second Window") { self.lastLayout?.active == second }
+        // tmux types no arrow that it looks up itself.
+        type([key(.up)], into: second)
+        await expectTyped("\u{1b}[A", in: "second")
+    }
+
     func testAChangedBindingAndAChangedPrefixReachTheSource() async throws {
         let (window, id) = try await startReader()
         await attach(window)

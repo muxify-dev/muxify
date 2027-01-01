@@ -56,20 +56,39 @@ final class KeyTableTests: XCTestCase {
     func testAPrefixOrATableSwitchWaitsForTheNextKey() {
         XCTAssertEqual(table.next(after: key("a", .control), in: "root"), .waits("prefix"))
         XCTAssertEqual(table.next(after: key("a", .control), in: "move"), .waits("prefix"), "the prefix works in other tables")
-        XCTAssertEqual(table.next(after: key("a", .control), in: "prefix"), .root)
+        XCTAssertEqual(table.next(after: key("a", .control), in: "prefix"), .start)
         XCTAssertEqual(table.next(after: key("g"), in: "prefix"), .waits("move"))
-        XCTAssertEqual(table.next(after: key("x"), in: "other"), .root, "any key of this table goes back")
+        XCTAssertEqual(table.next(after: key("x"), in: "other"), .start, "any key of this table goes back")
     }
 
     func testARepeatingKeyStaysInItsTable() {
         XCTAssertEqual(table.next(after: key("H"), in: "prefix"), .repeats("prefix"))
-        XCTAssertEqual(table.next(after: key("r"), in: "prefix"), .root)
-        XCTAssertEqual(table.next(after: key("k"), in: "root"), .root)
+        XCTAssertEqual(table.next(after: key("r"), in: "prefix"), .start)
+        XCTAssertEqual(table.next(after: key("k"), in: "root"), .start)
     }
 
     func testAKeyIsBoundWhenItIsThePrefixOrInTheRootTable() {
         XCTAssertTrue(table.binds(key("a", .control)))
         XCTAssertTrue(table.binds(key("'", .option)))
         XCTAssertFalse(table.binds(key("r")))
+    }
+
+    func testKeysStartInTheTableOfTheKeyTableOption() {
+        let table = KeyTable(listKeys: """
+        bind-key -T root   Escape display-message root
+        bind-key -T root   x      display-message root
+        bind-key -T labels Escape run-shell close
+        bind-key -T labels r      switch-client -T root
+        bind-key -T labels l      switch-client -T labels
+        bind-key -T any    Any    run-shell noop
+        """, prefixes: ["C-b"], start: "labels")
+        XCTAssertTrue(table.binds(TmuxKey(special: .escape)!))
+        XCTAssertFalse(table.binds(key("x")), "the root table is not in use")
+        XCTAssertTrue(table.binds(key("b", .control)), "the prefix works in every table")
+        XCTAssertFalse(table.bindsAnyKey)
+        XCTAssertEqual(table.next(after: key("r"), in: table.start), .waits("root"), "one key of the root table")
+        XCTAssertEqual(table.next(after: key("l"), in: table.start), .start)
+        XCTAssertTrue(KeyTable(listKeys: "bind-key -T any Any run-shell noop", prefixes: [], start: "any").bindsAnyKey)
+        XCTAssertEqual(KeyTable(listKeys: "", prefixes: [], start: "").start, "root", "tmux reads an empty option as root")
     }
 }
