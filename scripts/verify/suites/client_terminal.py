@@ -24,8 +24,11 @@ class ClientTerminal(unittest.TestCase):
         (cls.sandbox.root/'config/muxify/config.yaml').write_text(
             'sessions:\n  paths:\n    - path: ' + str(cls.sandbox.root/'projects') + '/*\n'
             'command_palettes:\n  - {name: Go to…, keybinding: cmd+p, sources: [topics, sessions]}\n')
+        # With a default-command, a new Pane gets no login shell. A login shell reads the user's ~/.profile, which can put
+        # another muxify before the one of the app.
         cls.sandbox.tmux('new-session', '-d', '-s', 'client', '-c', str(cls.sandbox.root), '/bin/sh',
                          ';', 'set-option', '-g', 'default-shell', '/bin/sh',
+                         ';', 'set-option', '-g', 'default-command', '/bin/sh',
                          ';', 'set-option', '-g', 'update-environment',
                          'PATH GHOSTTY_BIN_DIR GHOSTTY_RESOURCES_DIR TERMINFO MUXIFY_TERMINAL')
         cls.sandbox.launch()
