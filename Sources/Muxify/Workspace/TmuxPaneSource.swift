@@ -117,6 +117,9 @@ final class TmuxPaneSource: PaneSource {
 
     private var outbox = KeyLane(token: String(UUID().uuidString.filter(\.isHexDigit).prefix(12)))
     private var keyTable = KeyTable(listKeys: "", prefixes: [])
+    /// The value of `KeyLane.optionsFormat` that `keyTable` is of. Nil before the first read, and when a second read gave
+    /// the value that tmux called stale: then the keys go out with no check, so none is typed again for ever.
+    private var keyOptions: String?
     private var prefixTimeout: TimeInterval = 0
     private var repeatTime: TimeInterval = 0
     private var initialRepeatTime: TimeInterval = 0
@@ -139,6 +142,8 @@ final class TmuxPaneSource: PaneSource {
     private enum Wait {
         /// Which Pane is active, by the answer with this number.
         case place(Int)
+        /// The options that changed before tmux got a key.
+        case keyOptions
         /// The first read of the Window that is active now, with its Pane.
         case window(PaneID)
         /// The owner has picked a Window but has not shown the active Pane's screen yet.
@@ -436,7 +441,7 @@ final class TmuxPaneSource: PaneSource {
         switch waitsFor {
         case .screenEnd, nil: askPlace()
         // Its answer comes and goes on.
-        case .screenClient, .screenKeys, .place, .window, .presentation: break
+        case .screenClient, .screenKeys, .place, .keyOptions, .window, .presentation: break
         }
     }
 
@@ -596,7 +601,7 @@ final class TmuxPaneSource: PaneSource {
             let reason = error.localizedDescription
             return connectAgain(reason: reason, cause: Self.cause(reason))
         }
-        request(["refresh-client -B '\(Self.keysSubscription)::#{prefix} #{prefix2} #{prefix-timeout} #{repeat-time} #{set-clipboard}'"]) { _ in }
+        request(["refresh-client -B '\(Self.keysSubscription)::#{prefix} #{prefix2} #{prefix-timeout} #{repeat-time} #{set-clipboard} #{key-table}'"]) { _ in }
         if let marker {
             // As the script of an attach Client does, with the fields of `ClientMarker`. A tmux before 3.2 has no `-F`.
             let value = ["#{client_pid}", "#{client_name}", "#{HOME}", "#{host}", "remote", ClientMarker.control]
@@ -818,7 +823,7 @@ final class TmuxPaneSource: PaneSource {
                         request(["switch-client -t '\(session.rawValue)'"]) { _ in }
                         switch waitsFor {
                         case .place, .window, nil: askPlace()
-                        case .screenClient, .screenKeys, .screenEnd, .presentation: break
+                        case .screenClient, .screenKeys, .screenEnd, .keyOptions, .presentation: break
                         }
                     }
                 } else if text.hasPrefix("%pane-mode-changed ") {
@@ -1106,7 +1111,7 @@ final class TmuxPaneSource: PaneSource {
             put(input, into: pane, at: time)
         case .keys(let keys):
             // With no key tables, the prefix goes to the program, and no binding runs.
-            if keys.contains(where: { keyTable.next(after: $0, in: "root") == .waits("prefix") }) { emit(.missing(.noKeyTables, version: version)) }
+            if keys.contains(where: { keyTable.next(after: $0, in: keyTable.start) == .waits("prefix") }) { emit(.missing(.noKeyTables, version: version)) }
             put(input, into: pane, at: time)
         case .mouse:
             put(input, into: pane, at: time)
@@ -1116,14 +1121,16 @@ final class TmuxPaneSource: PaneSource {
     /// Reads the bindings again. tmux does not say when one changes, so this runs when a client attaches, when another
     /// Window is shown and when a key starts to wait, whose answer comes before a human types the next key. A new prefix
     /// would never make a key wait, so tmux says when the options change. `set-clipboard` is no key's, but it is read at the same times.
-    private func readKeys() {
+    private func readKeys(then done: @escaping () -> Void = {}) {
         request(["list-keys",
-                 "display-message -p '#{prefix} #{prefix2} #{prefix-timeout} #{repeat-time} #{initial-repeat-time} #{set-clipboard}'"]) { [weak self] replies in
+                 "display-message -p '#{prefix} #{prefix2} #{prefix-timeout} #{repeat-time} #{initial-repeat-time} #{set-clipboard} #{key-table}'"]) { [weak self] replies in
+            defer { done() }
             guard let self, replies.count == 2, replies.allSatisfy(\.ok) else { return }
-            let options = Self.text(replies[1].lines).split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-            guard options.count == 6 else { return }
+            let options = Self.text(replies[1].lines).split(separator: " ", maxSplits: 6, omittingEmptySubsequences: false).map(String.init)
+            guard options.count == 7 else { return }
             keyTable = KeyTable(listKeys: replies[0].lines.map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n"),
-                                prefixes: Array(options[..<2]))
+                                prefixes: Array(options[..<2]), start: options[6])
+            keyOptions = [options[0], options[1], options[6]].joined(separator: " ")
             // In milliseconds, and empty where this tmux has no such option.
             let seconds = options[2..<5].map { (Double($0) ?? 0) / 1000 }
             (prefixTimeout, repeatTime, initialRepeatTime) = (seconds[0], seconds[1], seconds[2])
@@ -1137,7 +1144,7 @@ final class TmuxPaneSource: PaneSource {
         if let waiting, waiting.table == "prefix", prefixTimeout > 0, now.timeIntervalSince(waiting.since) > prefixTimeout {
             self.waiting = nil
         }
-        var table = waiting?.table ?? "root"
+        var table = waiting?.table ?? keyTable.start
         var repeats = false
         let repeated = repeating
         repeating = nil
@@ -1196,9 +1203,13 @@ final class TmuxPaneSource: PaneSource {
         if batch.runsBinding { return write(binding: batch) }
         var isMouse = false
         if case .mouse = batch.input { isMouse = true }
-        let marks = isMouse || limits.contains(.noKeyTables) || keyTable.bindsAnyKey ? [] : [Self.marksInUse]
-        request(marks + [outbox.line(for: batch, runsBinding: false)]) { [weak self] replies in
+        let options = limits.contains(.noKeyTables) ? nil : keyOptions
+        // A table that binds `Any` would take this key too.
+        let marks = isMouse || limits.contains(.noKeyTables) || keyTable.bindsAnyKey ? []
+            : [options.map { KeyLane.whileOptions(are: $0, Self.marksInUse) } ?? Self.marksInUse]
+        request(marks + [outbox.line(for: batch, runsBinding: false, options: options)]) { [weak self] replies in
             guard let self, let last = replies.last else { return }
+            if let options, Self.isStale(replies) { return typeAgain(batch, judgedBy: options) }
             if last.ok { answered(batch, last.lines); return }
             // A command of the line failed, so its mark was not printed.
             request([outbox.markLine(batch.pane)]) { [weak self] replies in
@@ -1213,9 +1224,11 @@ final class TmuxPaneSource: PaneSource {
         placeCount += 1
         let number = placeCount
         waitsFor = .place(number)
-        let command = outbox.line(for: batch, runsBinding: true)
+        let options = keyOptions
+        let command = outbox.line(for: batch, runsBinding: true, options: options)
         request(keys: [command], thenAsk: [Self.place, outbox.markLine(batch.pane)]) { [weak self] typed, replies in
             guard let self else { return }
+            if let options, Self.isStale(typed) { return typeAgain(batch, judgedBy: options) }
             // A binding can close its Pane. The mark on the key line can still confirm it.
             let mark = [replies.last, typed.last].compactMap { reply in
                 reply.flatMap { $0.ok ? $0.lines.last : nil }.flatMap { PaneMark(String(decoding: $0, as: UTF8.self)) }
@@ -1225,6 +1238,37 @@ final class TmuxPaneSource: PaneSource {
                 dropDependentSteps(on: batch.pane)
             }
             arrive(number, replies.first)
+        }
+    }
+
+    private static func isStale(_ replies: [(ok: Bool, lines: [Data])]) -> Bool {
+        replies.contains { $0.lines == [Data(KeyLane.stale.utf8)] }
+    }
+
+    /// The options changed before tmux got `batch`, so what Muxify took its keys for can be wrong. Nothing of it was
+    /// typed: it goes again, with what was typed after it, once the options are read.
+    private func typeAgain(_ batch: KeyBatch, judgedBy options: String) {
+        let (batches, burns) = outbox.takeBack(batch.number, on: batch.pane)
+        guard !batches.isEmpty else { return }
+        burns.forEach { write($0) }
+        var again: [Step] = batches.map {
+            var follows = $0.pane == target
+            if case .mouse = $0.input { follows = false }
+            return .input($0.input, pane: $0.pane, follows: follows, at: $0.typedAt)
+        }
+        if let waiting {
+            again.append(.input(.keys(waiting.keys), pane: waiting.pane, follows: waiting.pane == target, at: waiting.since))
+            self.waiting = nil
+        }
+        steps.insert(contentsOf: again, at: 0)
+        switch waitsFor {
+        case nil, .place: waitsFor = .keyOptions
+        case .keyOptions, .window, .presentation, .screenClient, .screenKeys, .screenEnd: break
+        }
+        readKeys { [weak self] in
+            guard let self else { return }
+            if keyOptions == options { keyOptions = nil }
+            if case .keyOptions = waitsFor { askPlace() }
         }
     }
 

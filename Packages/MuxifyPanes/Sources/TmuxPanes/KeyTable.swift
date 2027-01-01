@@ -4,8 +4,8 @@ import Foundation
 public struct KeyTable: Equatable, Sendable {
     /// Where tmux looks for the key that comes next.
     public enum Next: Equatable, Sendable {
-        /// The root table.
-        case root
+        /// The start table.
+        case start
         /// This table: after the prefix, or `switch-client -T`. The two keys go in one Batch.
         case waits(String)
         /// This table again for `repeat-time`, after a binding with `-r`. The key has its effect at once.
@@ -22,9 +22,14 @@ public struct KeyTable: Equatable, Sendable {
 
     private var tables: [String: [String: Binding]] = [:]
     private let prefixes: Set<String>
+    /// The table of a key that no other key came before. A tool such as tmux-fingers names its own one while it runs,
+    /// and then no binding of the root table runs.
+    public let start: String
 
-    /// `prefixes` are the values of the `prefix` and `prefix2` options, which `list-keys` does not show.
-    public init(listKeys: String, prefixes: [String]) {
+    /// `prefixes` are the values of the `prefix` and `prefix2` options, and `start` is the Session's `key-table`, which
+    /// `list-keys` does not show.
+    public init(listKeys: String, prefixes: [String], start: String = "root") {
+        self.start = start.isEmpty ? "root" : start
         self.prefixes = Set(prefixes).subtracting(["None"])
         for line in listKeys.split(whereSeparator: \.isNewline).map(String.init) {
             let tokens = Self.tokens(line)
@@ -62,18 +67,18 @@ public struct KeyTable: Equatable, Sendable {
     public func next(after key: TmuxKey, in table: String) -> Next {
         // tmux looks for the prefix before it looks for a binding.
         if table != "prefix", prefixes.contains(key.name) { return .waits("prefix") }
-        guard let binding = binding(key.name, table) else { return .root }
-        if let other = binding.switchesTo, other != "root" { return .waits(other) }
-        return binding.repeats ? .repeats(table) : .root
+        guard let binding = binding(key.name, table) else { return .start }
+        if let other = binding.switchesTo, other != start { return .waits(other) }
+        return binding.repeats ? .repeats(table) : .start
     }
 
     /// Whether tmux reads `key` as a command when no other key came before it.
     public func binds(_ key: TmuxKey) -> Bool {
-        prefixes.contains(key.name) || binding(key.name, "root") != nil
+        prefixes.contains(key.name) || binding(key.name, start) != nil
     }
 
-    /// Whether the root table takes every key, also one that no one types.
-    public var bindsAnyKey: Bool { tables["root"]?["Any"] != nil }
+    /// Whether the start table takes every key, also one that no one types.
+    public var bindsAnyKey: Bool { tables[start]?["Any"] != nil }
 
     private func binding(_ key: String, _ table: String) -> Binding? {
         tables[table]?[key] ?? tables[table]?["Any"]

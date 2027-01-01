@@ -150,6 +150,16 @@ public struct KeyLane: Sendable {
         return result
     }
 
+    /// Takes back the Batches of a Pane that tmux did not type, as the line of the one with this number answered `stale`.
+    /// The owner types them again. Later Batches on their way name the skipped one, so tmux skips those too.
+    public mutating func takeBack(_ number: Int, on pane: PaneID) -> (batches: [KeyBatch], burns: [Burn]) {
+        guard !linkIsDown, var lane = lanes[pane], lane.unconfirmed.contains(where: { $0.number == number }) else { return ([], []) }
+        let batches = lane.unconfirmed.filter { $0.number >= number }
+        let burns = lane.discard(on: pane).burns
+        lanes[pane] = lane
+        return (batches, burns)
+    }
+
     /// The owner closed the Client for good.
     public mutating func removeAll() {
         lanes.removeAll()
@@ -204,7 +214,10 @@ public struct KeyLane: Sendable {
     /// With `runsBinding`, tmux looks the keys up in its key tables, and types only while the Pane is the active one:
     /// `-K` types into the active Pane. Before tmux 3.8 such a key arrives after keys that were sent later by name, and
     /// tmux 3.4 gives the program none, so a key with no binding goes by name.
-    public func line(for batch: KeyBatch, runsBinding: Bool) -> String {
+    ///
+    /// `options` is the value of `optionsFormat` that the keys were judged by. tmux tells of a new one up to a second late,
+    /// so where the Session has another one by now, tmux types nothing and the line prints `stale`.
+    public func line(for batch: KeyBatch, runsBinding: Bool, options: String? = nil) -> String {
         let pane = batch.pane.rawValue
         var condition = "#{&&:#{e|>=:\(current),\(batch.after)},#{e|<:\(current),\(batch.number)}}"
         var target = " -t \(pane)"
@@ -222,7 +235,11 @@ public struct KeyLane: Sendable {
             condition = "#{&&:#{==:#{pane_id},\(pane)},\(condition)}"
             target = ""
         }
-        return guarded(condition, target: target, "\(send) ; \(record(batch.number, on: batch.pane))") + " ; " + markLine(batch.pane)
+        var commands = "\(send) ; \(record(batch.number, on: batch.pane))"
+        if let options, case .keys = batch.input {
+            commands = Self.whileOptions(are: options, commands, otherwise: "display-message -p \(Self.stale)")
+        }
+        return guarded(condition, target: target, commands) + " ; " + markLine(batch.pane)
     }
 
     /// The line of a `Burn`. Its last reply is the Pane's mark.
@@ -236,6 +253,21 @@ public struct KeyLane: Sendable {
 
     private func record(_ number: Int, on pane: PaneID) -> String {
         "set-option -p -t \(pane.rawValue) \(option) \(number)"
+    }
+
+    /// The options that say what a key does before any binding is looked up.
+    public static let optionsFormat = "#{prefix} #{prefix2} #{key-table}"
+    /// What a line prints when the options changed before its keys came.
+    public static let stale = "muxify-stale-options"
+
+    /// Runs `commands` only while the client's Session has these options. With no `-t`, the formats are of that Session.
+    public static func whileOptions(are options: String, _ commands: String, otherwise: String? = nil) -> String {
+        "if-shell -F \(quote("#{==:\(optionsFormat),\(literal(options))}")) \(quote(commands))" + (otherwise.map { " " + quote($0) } ?? "")
+    }
+
+    /// `text` inside a format, where these three are syntax.
+    private static func literal(_ text: String) -> String {
+        text.replacing("#", with: "##").replacing(",", with: "#,").replacing("}", with: "#}")
     }
 
     private func guarded(_ condition: String, target: String, _ commands: String) -> String {
