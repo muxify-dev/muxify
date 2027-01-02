@@ -420,6 +420,76 @@ final class AppWindowsTests: XCTestCase {
         }
     }
 
+    /// `host` names a machine: its Environment by name, or by the first label of its SSH host, or this Mac.
+    @MainActor func testASelectUrlWithAHostActsOnTheEnvironmentOfThatMachine() throws {
+        for (machine, environment) in [("home", Self.home), ("DESKTOP", Self.home), ("desktop.tail.example", Self.home),
+                                       ("This-Mac", nil), ("local", nil)] {
+            // The new App Window has the focused one's switches while they show the Environment, else only that one.
+            for (shown, copied) in [(Self.localAndHome, [nil, Self.home]),
+                                    (environment == nil ? Self.homeOnly : Self.localOnly, [environment])] {
+                try withHostWindows { windows in
+                    let focused = AppWindowRequest(environmentName: environment == nil ? "Home" : nil, shown: shown)
+                    let store = windows.store(for: focused)
+                    windows.register(FocusWindow(), for: focused.id)
+                    let before = (store.activeEnvironment, store.environmentsToShow)
+                    var opened: [AppWindowRequest] = []
+                    windows.openWindow = { opened.append($0) }
+                    windows.handle(try XCTUnwrap(URL(string: "muxify://select?host=\(machine)&session=main")))
+                    XCTAssertEqual(opened.count, 1, machine)
+                    let new = windows.store(for: try XCTUnwrap(opened.first))
+                    XCTAssertEqual(new.activeEnvironment?.name, environment?.name, machine)
+                    XCTAssertEqual(new.environmentsToShow?.map { $0?.name }, copied.map { $0?.name }, machine)
+                    XCTAssertEqual(store.activeEnvironment, before.0, "\(machine) moved another App Window")
+                    XCTAssertEqual(store.environmentsToShow, before.1, "\(machine) turned a switch")
+                }
+            }
+        }
+    }
+
+    @MainActor func testASelectUrlWithAHostUsesTheAppWindowThatIsOnIt() throws {
+        try withHostWindows { windows in
+            let requests = [AppWindowRequest(), AppWindowRequest(environmentName: "Home")]
+            let native = [FocusWindow(), FocusWindow()]
+            for (request, window) in zip(requests, native) {
+                _ = windows.store(for: request)
+                windows.register(window, for: request.id)
+            }
+            native[0].makeKeyAndOrderFront(nil)
+            windows.openWindow = { _ in XCTFail("an App Window is on Home") }
+            windows.handle(try XCTUnwrap(URL(string: "muxify://select?host=desktop&window=@1")))
+            XCTAssertEqual(native.map(\.focusRequests), [1, 1])
+            XCTAssertEqual(windows.focusedID, requests[1].id)
+        }
+    }
+
+    @MainActor func testASelectUrlWithAHostThatNoEnvironmentIsOnSaysSoAndSelectsNothing() throws {
+        let present = ModalAlert.present
+        defer { ModalAlert.present = present }
+        var alerts: [ModalAlert.Request] = []
+        ModalAlert.present = { alerts.append($0); return 0 }
+        try withHostWindows { windows in
+            let request = AppWindowRequest()
+            _ = windows.store(for: request)
+            let window = FocusWindow()
+            windows.register(window, for: request.id)
+            windows.openWindow = { _ in XCTFail("the URL opened an App Window") }
+            for query in ["host=laptop", "host=", "host"] {
+                windows.handle(try XCTUnwrap(URL(string: "muxify://select?\(query)&session=main")))
+            }
+            XCTAssertEqual(alerts.map(\.title), ["No Environment is on “laptop”", "No Environment is on “”", "No Environment is on “”"])
+            XCTAssertEqual(alerts.first?.text.contains("Local, Home"), true, "the alert does not name the Environments")
+            XCTAssertEqual(window.focusRequests, 0)
+        }
+    }
+
+    /// App Windows on This-Mac, with Home on the machine `desktop`.
+    @MainActor private func withHostWindows(_ body: (AppWindows) throws -> Void) throws {
+        try withWindows(config: Self.config.replacingOccurrences(of: "home.example", with: "desktop.tail.example")) { windows, _ in
+            windows.machineName = "this-mac.local"
+            try body(windows)
+        }
+    }
+
     @MainActor func testToggleBrowserActsOnAFocusedHostAndAnUnsupportedUrlDoesNothing() throws {
         let fakes = FakeWindowLinks()
         try withWindows(terminals: fakes.terminals, links: fakes.links) { windows, _ in

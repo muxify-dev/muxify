@@ -20,5 +20,5 @@ ADR-0144's rules for the Config now apply to each App Window's own switches, whi
 
 ## Consequences
 
-- A `muxify://` `select`, `open` or `topic` URL no longer shows a hidden Local in every App Window, because no switch reaches every App Window. As before, it goes to an App Window whose Location is on Local, else to a new one there. The new one copies the focused App Window's switches when they show Local, else it shows only Local.
+- A `muxify://` `select`, `open` or `topic` URL no longer shows a hidden Local in every App Window, because no switch reaches every App Window. As before, it goes to an App Window whose Location is on Local, else to a new one there. The new one copies the focused App Window's switches when they show Local, else it shows only Local. A `select` URL with a `host` does the same for the Environment on that machine, and an unknown machine gives an alert.
 - When macOS restores no App Windows, one opens, with the switches of the App Window that was focused last. The user sets up the second one again.

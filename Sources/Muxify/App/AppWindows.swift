@@ -40,6 +40,8 @@ final class AppWindows {
     @ObservationIgnored private var nativeWindows: [UUID: NSWindow] = [:]
     @ObservationIgnored private var observers: [UUID: [NSObjectProtocol]] = [:]
     @ObservationIgnored private var isQuitting = false
+    /// This Mac's host name, which a `muxify://select` URL can name as its `host`. A test names another.
+    @ObservationIgnored var machineName = Tmux.hostName
 
     var focusedStore: WorkspaceStore? { focusedID.flatMap { stores[$0] } }
     @ObservationIgnored private(set) lazy var browserAgent = BrowserAgentService { [weak self] in self?.localStores ?? [] }
@@ -223,14 +225,28 @@ final class AppWindows {
 
     /// Unqualified tmux IDs/session names in macOS URLs belong to Local, not
     /// a remote server with possibly identical IDs. Deliver once per process.
-    /// A store acts in its Location's Environment, so the URL goes to an App Window whose Location is on Local, else to a
-    /// new one there. It turns no switch: the new one has the focused one's switches while they show Local, else only Local.
+    /// A `select` URL with a `host` belongs to the Environment on that machine.
+    /// A store acts in its Location's Environment, so the URL goes to an App Window whose Location is on that Environment,
+    /// else to a new one there. It turns no switch: the new one has the focused one's switches while they show the
+    /// Environment, else only that Environment.
     func handle(_ url: URL) {
         guard !isQuitting, url.scheme == "muxify" else { return }
         if url.host == "toggle-browser" { focusedStore?.handle(url); return }
         guard ["select", "open", "topic"].contains(url.host ?? "") else { return }
-        let request = catalog.window(forEnvironment: nil)
-            ?? newRequest(showing: shownToCopy.showsLocal ? shownToCopy : ShownEnvironmentNames(showsLocal: true, remotes: []), on: nil)
+        var name: String?
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if url.host == "select", let item = items.first(where: { $0.name == "host" }) {
+            let machine = item.value ?? ""
+            // Nil is Local, which comes first: a name of this Mac never goes to a Remote Environment.
+            let environments: [RemoteEnvironment?] = [nil] + configStore.config.remoteEnvironments
+            guard let environment = environments.first(where: { $0?.isOn(machine: machine) ?? isThisMac(machine) }) else {
+                return showNoEnvironment(on: machine)
+            }
+            name = environment?.name
+        }
+        let only = ShownEnvironmentNames(showsLocal: name == nil, remotes: name.map { [$0] } ?? [])
+        let showsIt = name.map(shownToCopy.remotes.contains) ?? shownToCopy.showsLocal
+        let request = catalog.window(forEnvironment: name) ?? newRequest(showing: showsIt ? shownToCopy : only, on: name)
         store(for: request).handle(url)
         if let window = nativeWindows[request.id] {
             if window.isMiniaturized { window.deminiaturize(nil) }
@@ -239,6 +255,18 @@ final class AppWindows {
         } else {
             openWindow(request)
         }
+    }
+
+    private func isThisMac(_ machine: String) -> Bool {
+        machine.caseInsensitiveCompare("local") == .orderedSame || RemoteEnvironment.isName(machine, ofMachineAt: machineName)
+    }
+
+    private func showNoEnvironment(on machine: String) {
+        let names = (["Local"] + configStore.config.remoteEnvironments.map(\.name)).joined(separator: ", ")
+        ModalAlert.show(ModalAlert.Request(
+            title: "No Environment is on “\(machine)”",
+            text: "Muxify did not follow the link. Its host must be the name of an Environment or the first part of its SSH host. "
+                + "The Config has these Environments: \(names)."))
     }
 
     func register(_ window: NSWindow, for id: UUID) {
