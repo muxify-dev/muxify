@@ -3,7 +3,7 @@ import MuxifyCore
 
 /// One `muxify agent send` command line. It types a message into the Agent's Pane and submits it, as the Chat View does:
 /// a bracketed paste, a pause, then Enter. It works with Muxify off, and types nothing where the text would not be the
-/// Agent's next message. Status 1 means that the Pane got nothing, and 3 that it got the text without Enter.
+/// Agent's next message, or not the whole of it: Enter also submits a draft that the user left in the prompt. Status 1 means that the Pane got nothing, and 3 that it got the text without Enter.
 struct AgentSendInvocation: Equatable {
     var pane: PaneID
     /// The conversation that the message is for. Nil sends to the one that the Agent has now.
@@ -34,6 +34,13 @@ extension AgentSendInvocation {
         let executor = ViewCommandExecutor(server: server)
         let agent = try agent(in: try server.snapshot(), having: conversation)
         do {
+            switch try prompt(of: agent, on: server) {
+            case .empty: break
+            case .text: throw CLIError("The prompt in Pane \(pane.rawValue) holds a draft, and Enter would submit it too.")
+            case .unreadable:
+                throw CLIError("Muxify cannot find the empty prompt of \(agent.kind.displayName) in Pane \(pane.rawValue), so the text could go "
+                               + "into a draft.")
+            }
             try leaveMode(on: server)
             try executor.run(.paste(pane: pane.rawValue, text: text))
         } catch {
@@ -43,6 +50,10 @@ extension AgentSendInvocation {
             try await Task.sleep(for: Self.enterDelay)
             // Asked again: a dialog can open in the pause, and Enter would answer it.
             _ = try self.agent(in: try server.snapshot(), having: conversation ?? agent.conversation)
+            // The user can type in the pause too.
+            guard try !prompt(of: agent, on: server).holdsMore(than: text) else {
+                throw CLIError("The prompt in Pane \(pane.rawValue) also holds a draft.")
+            }
             try leaveMode(on: server)
             try executor.run(.sendKeys(target: pane.rawValue, keys: ["Enter"], literal: false, client: nil))
         } catch {
@@ -73,6 +84,10 @@ extension AgentSendInvocation {
             throw CLIError("The Agent in Pane \(id) is blocked: it asks for an answer in its terminal, and the text would go there.")
         }
         return agent
+    }
+
+    private func prompt(of agent: PaneSummary.AgentState, on server: TmuxServer) throws -> AgentPrompt {
+        AgentPrompt(try server.run(AgentPrompt.arguments(for: pane)), of: agent.kind)
     }
 
     /// Leaves copy mode, or another mode of tmux: a mode takes the keys, and the program gets no paste.

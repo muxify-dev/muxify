@@ -2045,6 +2045,51 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(try sandbox.tmux(["list-buffers"]), "")
     }
 
+    func testAgentSendTypesNothingWhenThePromptHoldsADraftOrCannotBeRead() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let (agent, heard) = try await sandbox.listeningAgent(status: "done", conversation: "conv-1")
+        let id = agent.rawValue
+        let environment = sandbox.cliEnvironment(pane: nil)
+        func refused(_ message: String, line: UInt = #line) async throws {
+            let result = try await run(cli, arguments: ["agent", "send", id, "--json", "--", "yes"], environment: environment)
+            XCTAssertEqual(result.status, 1, result.output, line: line)
+            XCTAssertEqual(result.stdout, "", line: line)
+            XCTAssertEqual(result.stderr, "muxify: Not sent: \(message)\n", line: line)
+        }
+        try await sandbox.draw(draft: "half a thought", in: agent)
+        try sandbox.tmux(["copy-mode", "-t", id])
+        try await refused("The prompt in Pane \(id) holds a draft, and Enter would submit it too.")
+        XCTAssertEqual(try sandbox.tmux(["display-message", "-p", "-t", id, "#{pane_in_mode}"]), "1", "a refusal changed the Pane")
+        try await sandbox.draw(draft: "", in: agent)
+        try sandbox.tmux(["set-option", "-p", "-t", id, "@muxify_agent", "amp"])
+        try await refused("Muxify cannot find the empty prompt of amp in Pane \(id), so the text could go into a draft.")
+        try sandbox.tmux(["set-option", "-p", "-t", id, "@muxify_agent", "claude"])
+
+        // The first bytes that the Pane gets are the next message's, so no refusal typed a thing.
+        let sent = try await run(cli, arguments: ["agent", "send", id, "--", "now"], environment: environment)
+        XCTAssertEqual(sent.status, 0, sent.output)
+        let expected = Data("\u{1B}[200~now\u{1B}[201~\r".utf8)
+        await eventually("the message did not arrive alone") { (try? Data(contentsOf: heard)) == expected }
+    }
+
+    func testAgentSendLeavesTheTextWithoutEnterWhenTheUserTypesAfterThePaste() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let (agent, heard) = try await sandbox.listeningAgent(status: "done", conversation: "conv-1")
+        let id = agent.rawValue
+        // The Agent's screen after the paste, when the user typed " but" in the pause. tmux waits for the hook.
+        let terminal = try sandbox.tmux(["display-message", "-p", "-t", id, "#{pane_tty}"])
+        try sandbox.tmux(["set-hook", "-g", "after-paste-buffer", "run-shell \"printf 'yes but' > \(terminal)\""])
+        let result = try await run(cli, arguments: ["agent", "send", id, "--", "yes"], environment: sandbox.cliEnvironment(pane: nil))
+        XCTAssertEqual(result.status, 3, result.output)
+        XCTAssertEqual(result.stderr, "muxify: Enter not sent: The prompt in Pane \(id) also holds a draft. The text is in the Agent's prompt.\n")
+
+        try sandbox.tmux(["send-keys", "-t", id, "-l", "."])
+        let expected = Data("\u{1B}[200~yes\u{1B}[201~.".utf8)
+        await eventually("the Pane did not get the paste alone") { (try? Data(contentsOf: heard)) == expected }
+    }
+
     func testAgentSendLeavesTheTextWithoutEnterWhenTheAgentBecomesBlockedAfterThePaste() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
@@ -2934,7 +2979,21 @@ private final class TopicSandbox {
         for (option, value) in [("@muxify_agent", "claude"), ("@muxify_agent_status", status), ("@muxify_agent_conversation", conversation)] {
             try tmux(["set-option", "-p", "-t", id, option, value])
         }
+        try await draw(draft: "", in: pane)
         return (pane, file)
+    }
+
+    /// Shows the prompt of Claude Code with `draft` in it, as the whole screen of `pane`.
+    func draw(draft: String, in pane: PaneID) async throws {
+        let rule = String(repeating: "─", count: 20)
+        let screen = "\u{1B}[2J\u{1B}[H\(rule)\r\n❯ \r\n\(rule)\u{1B}[2;3H\(draft)"
+        let terminal = try FileHandle(forWritingTo: URL(fileURLWithPath: tmux(["display-message", "-p", "-t", pane.rawValue, "#{pane_tty}"])))
+        defer { try? terminal.close() }
+        try terminal.write(contentsOf: Data(screen.utf8))
+        let shown = "❯ \(draft)".trimmingCharacters(in: .whitespaces) + "\n\(rule)"
+        await eventually("the prompt did not show") {
+            (try? self.tmux(["capture-pane", "-p", "-t", pane.rawValue]))?.contains(shown) == true
+        }
     }
 
     /// Every Pane of `session` runs `cat` into a file of its own, so a line typed into any Pane lands in one of the
