@@ -173,7 +173,7 @@ full-run:
 	bash scripts/full-run.sh
 
 # Prints the age of the last full run, its commit, the commits of origin/master after it, and passed or failed. It
-# ends with a line that says to propose make full-run to the human when the run is more than 24 hours old or missing.
+# ends with a line that says to propose /green-main to the human when the run is more than 24 hours old or missing.
 # It informs and always exits 0.
 full-run-status:
 	@python3 -I scripts/full_run_status.py
