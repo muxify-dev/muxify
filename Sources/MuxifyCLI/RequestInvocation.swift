@@ -601,6 +601,10 @@ extension RequestInvocation {
             let directory = try Self.directory(path)
             // A folder in no SessionPath goes to the service as typed, which fails with the Config's own words.
             guard let choice = SessionChoice.containing(directory, in: sessionPaths) else {
+                // The service makes a Worktree only of a Session Path's repository. Without one it would use the folder itself.
+                if newWorktree != nil {
+                    throw CLIError("--worktree needs a folder in a Session Path, and \(directory.real) is in none", exitCode: 2)
+                }
                 return .addSession(sessionPath: directory.real, workingCopy: .directory, chosenName: name, command: command)
             }
             if newWorktree != nil, choice.worktree == nil {
