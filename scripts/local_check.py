@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# local_check.py 2 - a copy of muxify-dev/muxify-mobile scripts/local_check.py @ 565fd73; fix it there, then run scripts/shared-scripts update.
+# local_check.py 3 - a copy of muxify-dev/muxify-mobile scripts/local_check.py @ 2ba24c0; fix it there, then run scripts/shared-scripts update.
 """Runs a check on this Mac and posts its result to GitHub as a commit status of HEAD.
 
     python3 -I scripts/local_check.py [--behind] <context> -- <command> [<argument>...]
@@ -29,6 +29,12 @@ class Refused(Exception):
 
 def git(*args):
     return subprocess.run(['git', *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def only_shown_by_make():
+    """make runs a line with $(MAKE) in it also for -n, -q and -t, and the make inside it then checks nothing."""
+    options = os.environ.get('MAKEFLAGS', '').split(' ')[0]
+    return '=' not in options and not options.startswith('-') and bool(set(options) & set('nqt'))
 
 
 def commit_to_check(behind):
@@ -91,6 +97,8 @@ def main(args):
         return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
+        if only_shown_by_make():
+            raise Refused('make runs with -n, -q or -t, so nothing would be checked. No status is posted')
         return 0 if check(args[0], args[2:], behind) else 1
     except Refused as refused:
         print('local check: %s' % refused, file=sys.stderr)

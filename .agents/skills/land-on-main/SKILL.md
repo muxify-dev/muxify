@@ -1,5 +1,5 @@
 ---
-# land-on-main 5 - a copy of muxify-dev/muxify-mobile .agents/skills/land-on-main/SKILL.md @ 7d0ab27; fix it there, then run scripts/shared-scripts update.
+# land-on-main 7 - a copy of muxify-dev/muxify-mobile .agents/skills/land-on-main/SKILL.md @ 2ba24c0; fix it there, then run scripts/shared-scripts update.
 name: land-on-main
 description: "Land finished work in a repository that lands once (its merge policy is `ask`, or it has `.agents/skills/land-on-main`): an agent that did not write the change checks the whole branch, writes its PR, and merges it or asks for the go, as the merge policy says. Use when the work on a branch is built, when the user says to land it, or when they give the go for a PR that waits."
 ---
@@ -54,13 +54,15 @@ command, or no answer from it, the policy is `ask`.
    for the check when you cannot ask.
 5. **Open the PR**, or update the one that exists. Open it while the
    slow checks of step 4 still run, so that the CI works at the same time. When
-   you already know that you will change the commit, change it first. Write its body with the `pr` skill. You judge this
+   they take less than about two minutes, or when you already know that you will
+   change the commit, finish that first. Write its body with the `pr` skill. You judge this
    PR: steps 2 to 4 are your assessment, so make no debrief for it. Where you
    do not have that skill, say what changed, how to undo it, and what does not
    come back. The evidence names each required check with its result, each
    check you added, and what did not run and why. While a check, the CI or a
-   judge still works, the verdict is "👀 look first", with that as the reason.
-   Write the final verdict when they are done. Then wait for the CI. A failure
+   judge still works, the verdict is "👀 look first", with that as the reason,
+   and the 🔬 verification says what is proven so far and names what still runs.
+   Write the final verdict and verification when they are done. Then wait for the CI. A failure
    there goes through the same table. For each failure of the CI, or of a
    `local/` status, that the table lets you leave, give the body this line,
    all on one line. A script can read it there, and a new commit needs a new
@@ -92,7 +94,8 @@ command, or no answer from it, the policy is `ask`.
    request, the PR and the worktree, and ask what can break and if the verdict
    is right. Product code is every file that the change delivers,
    also a script or a skill, but not a test. When the judge finds only small
-   faults that break nothing for a user, name them in the PR and go on. When you cannot start a sub-agent,
+   faults that break nothing for a user, name them in the PR and go on to the
+   table, with the judge's verdict. When you cannot start a sub-agent,
    end with a report that asks for the judge: the agent that started you starts
    it, and merges or asks by the table.
 
@@ -114,12 +117,17 @@ command, or no answer from it, the policy is `ask`.
    is merged.
 
 After the merge, the agent that made the worktree removes it, with its branch,
-also on the remote.
+also on the remote. Before it deletes the remote branch, it gives each open PR
+that has this branch as its base the default branch as the new base:
+`gh pr list --base <branch>`, then `gh pr edit <PR> --base <default branch>`.
+GitHub can close a PR when its base is deleted.
 When you rebased or amended the branch, give that agent the old and the new
 commit, because a branch on top of it needs them for its own rebase.
 Where the repository has `scripts/good_to_ship.py`, run its `last-good` after
 the merge. When it names no commit, or one that is more than a day old, propose
 `/green-main` to the user in your report, unless they said no to full runs.
+Where the repository has `scripts/ship-parts.ini`, do this for each part that
+the landing changed: `last-good --part <name>`.
 
 ## The checks
 
@@ -141,6 +149,8 @@ When no check covers a changed behaviour, add a test where the repository has
 tests of that kind. Otherwise the PR says so.
 
 What the repository's own rules require before a merge is required here too.
+One exception: when only the default branch moved, step 6 decides if the results
+still count, also where such a rule asks for a new run.
 A status whose name starts with `local/` comes from `make local-check`: run
 it when the last commit has no result of it. It refuses a branch that is
 behind the default branch. When step 3 let you leave the branch behind, run

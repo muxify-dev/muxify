@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# release_risks.py 4 - a copy of muxify-dev/muxify-mobile scripts/release_risks.py @ 7d0ab27; fix it there, then run scripts/shared-scripts update.
+# release_risks.py 6 - a copy of muxify-dev/muxify-mobile scripts/release_risks.py @ 2ba24c0; fix it there, then run scripts/shared-scripts update.
 """Shows what you risk when you release a commit. It decides nothing: a commit with no full run can go out too.
 
     python3 -I scripts/release_risks.py [<commit>]         the risks of the commit, HEAD without one
@@ -15,6 +15,11 @@
     CAN'T UNDO   those pull requests whose assessment says one-way door
     BUGS, FLAKY  the open issues on GitHub
 
+A repository that ships more than one thing lists its parts in scripts/ship-parts.ini (scripts/ship_parts.py explains
+it). There the report is about one: release_risks.py --part <name> [--ask] [<commit>]. It counts only the commits that
+change that part, and takes a full run on an older commit when nothing of the part changed since. CI, BUGS and FLAKY
+are about the whole repository.
+
 "not known" means that nobody can tell, and never that all is well. RISKS=seen answers yes to --ask, for a release that
 has no terminal: show the report to the person who decides, and set it only after their yes.
 """
@@ -22,12 +27,16 @@ has no terminal: show the report to the person who decides, and set it only afte
 import concurrent.futures
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
 
-GOOD = 'good-to-ship'
-BY_HAND = 'Set by hand: '
+# A copy of this script runs in repositories that do not ignore __pycache__, and a release wants a clean tree.
+sys.dont_write_bytecode = True
+sys.path.append(str(pathlib.Path(__file__).resolve().parent))
+import ship_parts
+
 PAGES = 3
 NO_BASE = 50
 SHOWN = 8
@@ -36,7 +45,7 @@ query($owner: String!, $repo: String!, $oid: GitObjectID!, $context: String!, $a
   repository(owner: $owner, name: $repo) { object(oid: $oid) { ... on Commit {
     history(first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
-      nodes { oid message status { context(name: $context) { state description } }
+      nodes { oid message status { context(name: $context) { state description createdAt } }
               associatedPullRequests(first: 1) { nodes { number body } } }
     }
   } } }
@@ -75,11 +84,14 @@ def results(commit):
             workflow = (node['checkSuite'] or {}).get('workflowRun')
             name = '%s / %s' % (workflow['workflow']['name'], node['name']) if workflow else node['name']
             result = node['conclusion'] or 'PENDING'
-        if name != GOOD and result not in ('SKIPPED', 'NEUTRAL'):
+        if name.split('/')[0] != ship_parts.GOOD and result not in ('SKIPPED', 'NEUTRAL'):
             yield name, {'SUCCESS': 'passed', 'PENDING': 'running', 'EXPECTED': 'running', 'CANCELLED': 'cancelled'}.get(result, 'failed')
 
 
 class GitHub:
+    def __init__(self, part=ship_parts.WHOLE):
+        self.context, self.pages = part.context, part.pages(PAGES)
+
     def ask(self, query, **values):
         fields = [part for name, value in values.items() for part in ('-f', '%s=%s' % (name, value))]
         answer = json.loads(run('gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'repo={repo}', '-f', 'query=' + query, *fields))
@@ -89,22 +101,17 @@ class GitHub:
         return found
 
     def history(self, sha):
-        """The commit and those before it, newest first, as far as the last one that passed the full run."""
-        found, after = [], {}
-        for _ in range(PAGES):
-            page = self.ask(HISTORY, oid=sha, context=GOOD, **after)['history']
+        """The commit and those before it, newest first."""
+        after = {}
+        for _ in range(self.pages):
+            page = self.ask(HISTORY, oid=sha, context=self.context, **after)['history']
             for node in page['nodes']:
                 pulls = node['associatedPullRequests']['nodes']
-                found.append({'sha': node['oid'], 'title': node['message'].split('\n')[0],
-                              'full_run': (node['status'] or {}).get('context'), 'pull': pulls[0] if pulls else None})
-                if passed(found[-1]):
-                    return found
+                yield {'sha': node['oid'], 'title': node['message'].split('\n')[0],
+                       'status': (node['status'] or {}).get('context'), 'pull': pulls[0] if pulls else None}
             if not page['pageInfo']['hasNextPage']:
-                break
+                return
             after = {'after': page['pageInfo']['endCursor']}
-        if not found:
-            raise Unknown('GitHub shows no history of this commit')
-        return found
 
     def checks(self, sha):
         """(name, result) of each check that ran on the files of the commit. The result is passed, failed, running or cancelled."""
@@ -123,33 +130,42 @@ class GitHub:
 
 
 class Checkout:
+    def __init__(self, part=ship_parts.WHOLE):
+        self.part = part
+
     def full(self, commit):
         return run('git', 'rev-parse', '--verify', commit + '^{commit}')
 
     def last_tag(self, sha):
         """The newest version tag before the commit, and the commit of the tag. A tag with no number moves: it is no base."""
-        tag = run('git', 'describe', '--tags', '--abbrev=0', '--match', '*[0-9].[0-9]*', sha + '^')
+        if self.part.name and not self.part.tags:
+            raise Unknown('the list of the parts does not name its version tags')
+        tag = run('git', 'describe', '--tags', '--abbrev=0', '--match', self.part.tags + '*[0-9].[0-9]*', sha + '^')
         return tag, self.full(tag)
 
 
-def marked(commit):
-    return bool(commit['full_run']) and commit['full_run']['state'] == 'SUCCESS'
-
-
-def by_hand(commit):
-    return marked(commit) and (commit['full_run']['description'] or '').startswith(BY_HAND)
-
-
-def passed(commit):
+def passed(version):
     """The full run passed. A mark that a person set can ship too, but it tested nothing."""
-    return marked(commit) and not by_hand(commit)
+    return ship_parts.marked(version.status) and not ship_parts.by_hand(version.status)
+
+
+def versions(github, sha, part):
+    """The versions of the part, newest first, as far as the last one that passed the full run."""
+    found = []
+    for version in part.versions(github.history(sha)):
+        found.append(version)
+        if passed(version):
+            break
+    if not found:
+        raise Unknown('GitHub shows no history of this commit')
+    return found
 
 
 def known(read):
     """What read() gives, or the reason why nobody knows it."""
     try:
         return read(), None
-    except Unknown as unknown:
+    except (Unknown, ship_parts.Wrong) as unknown:
         return None, 'not known: %s' % unknown
     except (ValueError, LookupError, TypeError, AttributeError):
         # gh can succeed with a page of a proxy, or with data of another shape. That must not stop a release.
@@ -161,34 +177,37 @@ def some(lines):
     return lines[:SHOWN] + (['and %d more' % (len(lines) - SHOWN)] if len(lines) > SHOWN else [])
 
 
-def full_run(history):
-    newest = history[0]['full_run']
+def full_run(history, part):
+    newest, mark = history[0].status, history[0].decides['sha']
+    where = 'on this commit' if mark == history[0].newest['sha'] else 'on %s, and nothing of %s changed since' % (mark[:9], part.name)
     if passed(history[0]):
-        return ['passed on this commit']
-    if by_hand(history[0]):
+        return ['passed ' + where]
+    if ship_parts.by_hand(newest):
         newest = {'state': None, 'description': newest['description'][0].lower() + newest['description'][1:]}
-    said = {'PENDING': 'runs now on this commit', 'FAILURE': 'FAILED on this commit'}.get((newest or {}).get('state'), 'none on this commit')
+    said = {'PENDING': 'runs now ', 'FAILURE': 'FAILED '}.get((newest or {}).get('state'), 'none ') + where
     lines = [said + (': ' + newest['description'] if newest and newest['description'] else '')]
-    good = next((place for place, commit in enumerate(history) if passed(commit)), None)
+    good = next((place for place, version in enumerate(history) if passed(version)), None)
     lines.append('no commit before it has passed one' if good is None else
-                 'the last one that passed is %s, %d commits back' % (history[good]['sha'][:9], good))
-    red = next((commit for commit in history[1:good] if commit['full_run'] and commit['full_run']['state'] == 'FAILURE'), None)
+                 'the last one that passed is %s, %s back' % (history[good].decides['sha'][:9], part.count(good, 'commits')))
+    red = next((version for version in history[1:good] if version.status and version.status['state'] == 'FAILURE'), None)
     if red:
-        lines.append('%s FAILED on %s: %s' % ('the last one before it' if good is None else 'a later one', red['sha'][:9], red['full_run']['description']))
+        lines.append('%s FAILED on %s: %s' % ('the last one before it' if good is None else 'a later one', red.decides['sha'][:9], red.status['description']))
     return lines
 
 
-def not_tested(history, checkout):
+def not_tested(history, checkout, part):
     """The commits that the full run has not seen, and the line that says which they are."""
-    for place, commit in enumerate(history):
-        if passed(commit):
-            return history[:place], '%d landings since the last full run that passed' % place
-    tag, _ = known(lambda: checkout.last_tag(history[0]['sha']))
-    for place, commit in enumerate(history):
-        if tag and commit['sha'] == tag[1]:
-            return history[:place], '%d landings since %s. No full run passed' % (place, tag[0])
-    newest = history[:NO_BASE]
-    return newest, 'not known since when: no full run passed, and no version tag is near. The last %d landings:' % len(newest)
+    # Only the last version can be without the commit that made it: the history ends before that.
+    changes = [version.change for version in history if version.change]
+    for place, version in enumerate(history):
+        if passed(version):
+            return changes[:place], '%s since the last full run that passed' % part.count(place, 'landings')
+    tag, _ = known(lambda: checkout.last_tag(history[0].newest['sha']))
+    for place, version in enumerate(history):
+        if tag and tag[1] in version.shas:
+            return changes[:place], '%s since %s. No full run passed' % (part.count(place, 'landings'), tag[0])
+    newest = changes[:NO_BASE]
+    return newest, 'not known since when: no full run passed, and no version tag is near. The last %s:' % part.count(len(newest), 'landings')
 
 
 def left_red(commit):
@@ -203,8 +222,8 @@ def door(commit):
     return found and found.group(1)
 
 
-def landings(history, checkout):
-    commits, which = not_tested(history, checkout)
+def landings(history, checkout, part):
+    commits, which = not_tested(history, checkout, part)
     yield 'NOT TESTED', [which, *some(commit['title'] for commit in commits)]
     # Each commit of a rebased pull request has the same body.
     yield 'LEFT RED', some(dict.fromkeys(line for commit in commits for line in left_red(commit))) or ['none named']
@@ -224,25 +243,25 @@ def checks(results):
     return lines or ['passed: ' + ', '.join(sorted({name for name, _ in results}))]
 
 
-def report(github, checkout, sha):
-    reads = (lambda: github.history(sha), lambda: list(github.checks(sha)), github.issues)
+def report(github, checkout, sha, part=ship_parts.WHOLE):
+    reads = (lambda: versions(github, sha, part), lambda: list(github.checks(sha)), github.issues)
     with concurrent.futures.ThreadPoolExecutor() as pool:
         (history, no_history), (results, no_results), (issues, no_issues) = pool.map(known, reads)
     if no_history:
         for name in 'FULL RUN', 'NOT TESTED', 'LEFT RED', "CAN'T UNDO":
             yield name, [no_history]
     else:
-        yield 'FULL RUN', full_run(history)
-        yield from landings(history, checkout)
+        yield 'FULL RUN', full_run(history, part)
+        yield from landings(history, checkout, part)
     yield 'CI', [no_results] if no_results else checks(results)
     flaky = [issue for issue in issues or [] if 'flaky' in [label['name'] for label in issue['labels']]]
     yield 'BUGS', [no_issues] if no_issues else some('#%(number)d %(title)s' % issue for issue in issues if issue not in flaky) or ['no open issue']
     yield 'FLAKY', [no_issues] if no_issues else ['%d tests have an open issue' % len(flaky)]
 
 
-def page(sha, parts):
-    lines = ['The risks of a release of %s' % sha[:9], '']
-    for name, said in parts:
+def page(sha, sections, part):
+    lines = ['The risks of a release of %s%s' % (part.name + ' at ' if part.name else '', sha[:9]), '']
+    for name, said in sections:
         lines += ['  %-12s%s' % (name if not place else '', line) for place, line in enumerate(said)]
     return '\n'.join(lines)
 
@@ -261,23 +280,33 @@ def agreed():
 
 
 def main(args):
+    if any(each.startswith('-') and each not in ('--ask', '--part') for each in args):
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        part, args = ship_parts.choose(args)
+    except ship_parts.Wrong as wrong:
+        print('release_risks: %s' % wrong, file=sys.stderr)
+        return 2
     ask = args[:1] == ['--ask']
     commits = args[1:] if ask else args
     if len(commits) > 1 or any(commit.startswith('-') for commit in commits):
         print(__doc__, file=sys.stderr)
         return 2
-    checkout = Checkout()
+    checkout = Checkout(part)
     try:
         sha = checkout.full(*commits or ['HEAD'])
     except Unknown as unknown:
         print('release_risks: %s' % unknown, file=sys.stderr)
         return 2
-    github = GitHub()
-    history = known(lambda: github.history(sha))[0] if ask else None
-    if history and marked(history[0]):
-        print('%s is good to ship. %s.' % (sha[:9], history[0]['full_run']['description']))
+    github = GitHub(part)
+    newest = known(lambda: next(part.versions(github.history(sha)), None))[0] if ask else None
+    if newest and ship_parts.marked(newest.status):
+        mark = newest.decides['sha']
+        print('%s is good to ship%s. %s%s.' % (sha[:9], part.words, newest.status['description'],
+                                               '' if mark == newest.newest['sha'] else ' on ' + mark[:9]))
         return 0
-    print(page(sha, report(github, checkout, sha)), flush=True)
+    print(page(sha, report(github, checkout, sha, part), part), flush=True)
     return 0 if not ask or agreed() else 5
 
 

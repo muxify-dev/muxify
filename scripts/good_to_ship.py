@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# good_to_ship.py 1 - a copy of muxify-dev/muxify-mobile scripts/good_to_ship.py @ 788e364; fix it there, then run scripts/shared-scripts update.
+# good_to_ship.py 3 - a copy of muxify-dev/muxify-mobile scripts/good_to_ship.py @ 2ba24c0; fix it there, then run scripts/shared-scripts update.
 """Says which commit of the default branch is good, as the commit status "good-to-ship" on GitHub.
 
     python3 -I scripts/good_to_ship.py claim                  takes the full run of HEAD, or renews it; exit 3 when
@@ -14,6 +14,13 @@
     python3 -I scripts/good_to_ship.py mark <commit> <reason>     a person decides that this commit can ship, with no full
                                                                   run or after a red one
     python3 -I scripts/good_to_ship.py unmark <commit> <reason>   a person takes the status away, whoever set it
+
+A repository that ships more than one thing lists its parts in scripts/ship-parts.ini (scripts/ship_parts.py explains
+it). There each command takes --part <name>, such as: claim --part ios -- make full-run PART=ios. Each part has a
+status of its own, good-to-ship/<part>, and its mark stays valid until a commit changes that part.
+
+    python3 -I scripts/good_to_ship.py parts                  the parts, the command of the full run of each, and the
+                                                              folders in no part
 
 An agent runs mark and unmark only when a person told it to for that commit. The status then says that it was set by
 hand, so nobody takes it for a full run that passed. No full run writes over a mark that was set by hand.
@@ -32,8 +39,11 @@ import subprocess
 import sys
 import time
 
-CONTEXT = 'good-to-ship'
-BY_HAND = 'Set by hand: '
+# A copy of this script runs in repositories that do not ignore __pycache__, and a release wants a clean tree.
+sys.dont_write_bytecode = True
+sys.path.append(str(pathlib.Path(__file__).resolve().parent))
+import ship_parts
+
 CLAIM_ENDS = datetime.timedelta(hours=1)
 RENEW_SECONDS = 20 * 60
 SETTLE_SECONDS = 4
@@ -67,12 +77,15 @@ def moment(text):
 
 
 class GitHub:
+    def __init__(self, part=ship_parts.WHOLE):
+        self.context, self.pages = part.context, part.pages(PAGES)
+
     def history(self):
         """The commits of the default branch, newest first, each with its newest good-to-ship status or None."""
         after = []
-        for _ in range(PAGES):
+        for _ in range(self.pages):
             answer = json.loads(run('gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'repo={repo}',
-                                    '-f', 'context=' + CONTEXT, '-f', 'query=' + HISTORY, *after))
+                                    '-f', 'context=' + self.context, '-f', 'query=' + HISTORY, *after))
             page = answer['data']['repository']['defaultBranchRef']['target']['history']
             for node in page['nodes']:
                 yield {'sha': node['oid'], 'date': moment(node['committedDate']),
@@ -82,7 +95,7 @@ class GitHub:
             after = ['-f', 'after=' + page['pageInfo']['endCursor']]
 
     def post(self, sha, state, description, link=None):
-        run('gh', 'api', '--silent', 'repos/{owner}/{repo}/statuses/' + sha, '-f', 'context=' + CONTEXT,
+        run('gh', 'api', '--silent', 'repos/{owner}/{repo}/statuses/' + sha, '-f', 'context=' + self.context,
             '-f', 'state=' + state, '-f', 'description=' + description[:140],
             *(['-f', 'target_url=' + link] if link else []))
 
@@ -110,10 +123,6 @@ def run_of(status):
     return found and found.group(1)
 
 
-def by_hand(status):
-    return bool(status) and status['state'] == 'SUCCESS' and (status['description'] or '').startswith(BY_HAND)
-
-
 def live_claims(history, now):
     return [(moment(commit['status']['createdAt']), run_of(commit['status']) or '', commit) for commit in history
             if commit['status'] and commit['status']['state'] == 'PENDING'
@@ -126,13 +135,19 @@ def held(claim):
         commit['sha'][:9], commit['status']['description'], started.strftime('%H:%M')), 3)
 
 
-def claim(github, checkout, now, sleep=time.sleep):
+def version_of(part, history, sha):
+    return next((version for version in part.versions(history) if sha in version.shas), None)
+
+
+def claim(github, checkout, now, sleep=time.sleep, part=ship_parts.WHOLE):
     sha, mine = checkout.head(), checkout.run_name()
     history = list(github.history())
-    if sha not in [commit['sha'] for commit in history]:
+    version = version_of(part, history, sha)
+    if not version:
         raise Refused('HEAD is not a new commit of the default branch: check out origin/HEAD first')
-    if any(commit['sha'] == sha and by_hand(commit['status']) for commit in history):
-        raise Refused('a person marked %s as good by hand, and a full run does not write over that. Use unmark first' % sha[:9])
+    if ship_parts.by_hand(version.status):
+        raise Refused('a person marked %s as good%s by hand, and a full run does not write over that. Use unmark first' % (
+            version.decides['sha'][:9], part.words))
     for other in live_claims(history, now()):
         if other[1] != mine:
             raise held(other)
@@ -145,7 +160,7 @@ def claim(github, checkout, now, sleep=time.sleep):
         if winner[2]['sha'] != sha:
             github.post(sha, 'error', 'Another full run is in progress on ' + winner[2]['sha'][:9])
         raise held(winner)
-    return 'good_to_ship: you have the claim on %s. Renew it within an hour with the same command.' % sha[:9]
+    return 'good_to_ship: you have the claim on %s%s. Renew it within an hour with the same command.' % (sha[:9], part.words)
 
 
 def run_with_claim(command, renew, every=RENEW_SECONDS):
@@ -158,7 +173,7 @@ def run_with_claim(command, renew, every=RENEW_SECONDS):
             except subprocess.TimeoutExpired:
                 try:
                     renew()
-                except Refused as refused:
+                except (Refused, ship_parts.Wrong) as refused:
                     # The run goes on: GitHub can be away for a moment, and good or red needs the claim anyway.
                     print('good_to_ship: the claim is not renewed: %s' % refused, file=sys.stderr, flush=True)
     finally:
@@ -167,58 +182,80 @@ def run_with_claim(command, renew, every=RENEW_SECONDS):
             running.wait()
 
 
-def finish(github, checkout, commit, state, description, link=None):
+def finish(github, checkout, commit, state, description, link=None, part=ship_parts.WHOLE):
     sha = checkout.full(commit)
-    status = next((each['status'] for each in github.history() if each['sha'] == sha), None)
+    version = version_of(part, github.history(), sha)
+    status = next((each['status'] for each in version.commits if each['sha'] == sha), None) if version else None
     if not status or status['state'] != 'PENDING' or run_of(status) != checkout.run_name():
         raise Refused('you do not have the claim on %s: run claim, then the full run' % sha[:9])
+    if state != 'error' and ship_parts.by_hand(version.status):
+        raise Refused('a person marked %s as good%s by hand during the run, and a full run does not write over that. '
+                      'Use release to end the claim' % (version.decides['sha'][:9], part.words))
     github.post(sha, state, description, link)
-    return 'good_to_ship: %s is %s' % (sha[:9], {'success': 'good', 'failure': 'red', 'error': 'free again'}[state])
+    return 'good_to_ship: %s is %s%s' % (
+        sha[:9], {'success': 'good', 'failure': 'red', 'error': 'free again'}[state], part.words)
 
 
-def decide(github, checkout, commit, state, reason):
+def decide(github, checkout, commit, state, reason, part=ship_parts.WHOLE):
     if not reason.strip():
         raise Refused('say why: the reason is all that others see')
     sha = checkout.full(commit)
-    github.post(sha, state, (BY_HAND if state == 'success' else 'Taken away by hand: ') + reason.strip())
-    return 'good_to_ship: %s is %s by hand' % (sha[:9], 'marked as good' if state == 'success' else 'free again,')
+    commits = [sha]
+    if state == 'error' and part.name:
+        # The mark that makes this commit good can be on another commit with the same files of the part.
+        version = version_of(part, github.history(), sha)
+        commits += [each['sha'] for each in version.commits if ship_parts.marked(each['status']) and each['sha'] != sha] if version else []
+    for each in commits:
+        github.post(each, state, (ship_parts.BY_HAND if state == 'success' else 'Taken away by hand: ') + reason.strip())
+    return 'good_to_ship: %s is %s by hand' % (
+        ' and '.join(each[:9] for each in commits), ('marked as good%s' if state == 'success' else 'free again%s,') % part.words)
 
 
-def last_good(github, now):
-    for behind, commit in enumerate(github.history()):
-        if commit['status'] and commit['status']['state'] == 'SUCCESS':
-            hours = (now() - commit['date']).total_seconds() / 3600
-            return '%s is good: %d h old, %d commits behind the newest. %s' % (
-                commit['sha'], hours, behind, commit['status']['description'])
-    raise Refused('no good commit in the last %d commits of the default branch' % (PAGES * 100), 1)
+def last_good(github, now, part=ship_parts.WHOLE):
+    for behind, version in enumerate(part.versions(github.history())):
+        if ship_parts.marked(version.status):
+            newest, mark = version.newest, version.decides['sha']
+            hours = (now() - newest['date']).total_seconds() / 3600
+            return '%s is good%s: %d h old, %s behind the newest. %s%s' % (
+                newest['sha'], part.words, hours, part.count(behind, 'commits'), version.status['description'],
+                '' if mark == newest['sha'] else '. The mark is on %s, and nothing of %s changed since' % (mark[:9], part.name))
+    raise Refused('no good commit%s in the last %d commits of the default branch' % (part.words, part.pages(PAGES) * 100), 1)
 
 
 def main(args):
-    github, checkout = GitHub(), Checkout()
+    if args[:1] in ([], ['-h'], ['--help']):
+        print(__doc__, file=sys.stderr)
+        return 2
     now = lambda: datetime.datetime.now(datetime.timezone.utc)
     try:
+        if args == ['parts']:
+            known = ship_parts.parts()
+            print('\n'.join(ship_parts.described(known)) if known else 'this repository has no parts: it ships as a whole')
+            return 0
+        part, args = ship_parts.choose(args)
+        github, checkout = GitHub(part), Checkout()
         if args == ['claim']:
-            said = claim(github, checkout, now)
+            said = claim(github, checkout, now, part=part)
         elif args[:2] == ['claim', '--'] and len(args) > 2:
-            print(claim(github, checkout, now), flush=True)
-            return run_with_claim(args[2:], lambda: claim(github, checkout, now))
+            print(claim(github, checkout, now, part=part), flush=True)
+            return run_with_claim(args[2:], lambda: claim(github, checkout, now, part=part))
         elif args[:1] == ['good'] and len(args) == 2:
-            said = finish(github, checkout, args[1], 'success', 'The full run passed')
+            said = finish(github, checkout, args[1], 'success', 'The full run passed', part=part)
         elif args[:1] == ['red'] and len(args) == 3:
             link = github.issue_link(args[2])
-            said = finish(github, checkout, args[1], 'failure', 'Red: see issue #' + link.rsplit('/', 1)[1], link)
+            said = finish(github, checkout, args[1], 'failure', 'Red: see issue #' + link.rsplit('/', 1)[1], link, part=part)
         elif args[:1] == ['release'] and len(args) == 2:
-            said = finish(github, checkout, args[1], 'error', 'The full run did not run to its end')
+            said = finish(github, checkout, args[1], 'error', 'The full run did not run to its end', part=part)
         elif args[:1] == ['mark'] and len(args) == 3:
-            said = decide(github, checkout, args[1], 'success', args[2])
+            said = decide(github, checkout, args[1], 'success', args[2], part=part)
         elif args[:1] == ['unmark'] and len(args) == 3:
-            said = decide(github, checkout, args[1], 'error', args[2])
+            said = decide(github, checkout, args[1], 'error', args[2], part=part)
         elif args == ['last-good']:
-            said = last_good(github, now)
+            said = last_good(github, now, part=part)
         else:
             print(__doc__, file=sys.stderr)
             return 2
-    except Refused as refused:
+    except (Refused, ship_parts.Wrong) as refused:
         print('good_to_ship: %s' % refused, file=sys.stderr)
         return refused.code
     print(said)
