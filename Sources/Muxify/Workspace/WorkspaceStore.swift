@@ -2462,7 +2462,10 @@ final class WorkspaceStore {
         isLinked = false
         terminal = nil
         terminalHost.show(nil)
+        let request = next?.name == oldEnvironment?.name ? router.intent : nil
         clearServerState()
+        // A Host that did not answer is tried again, and what the user asked to see there stays wanted.
+        if case .request(let request, _)? = request { route(.request(request, at: scheduler.now)) }
         links.retire(oldLink, flushing: flush, edits: edits, closingSurface: { oldTerminal?.close() }) { [weak self] in
             guard let self else { return }
             self.isTransitioning = false
@@ -2884,6 +2887,7 @@ final class WorkspaceStore {
             isConnected = true
             // The SessionPaths are looked for too, so Start a Session… lists them once no Session is left.
             if connecting {
+                renewRequest()
                 reloadEnvironmentConfig(findingSessionPaths: true)
                 // Native Panes can already have started the server when the SSH master opened.
                 if !link.publishesChanges, topicsUnavailableReason == nil {
@@ -3268,6 +3272,12 @@ final class WorkspaceStore {
     func select(_ request: SelectRequest) {
         route(.request(request, at: scheduler.now))
         if started { refresh() }
+    }
+
+    /// Gives a request its whole time again once the Host answers: an SSH connection can take longer than that, and a
+    /// Topic's record comes after the first read.
+    private func renewRequest() {
+        if case .request(let request, _)? = router.intent { route(.request(request, at: scheduler.now)) }
     }
 
     /// Switches to the Agent's Window with its Pane active. The Pane is
@@ -5381,6 +5391,7 @@ extension WorkspaceStore {
     ///   open "muxify://open?url=localhost:3000&window=$(tmux display -p '#{window_id}')"
     ///   open "muxify://select?window=@12"
     ///   open "muxify://select?topic=5c1e…"
+    ///   open "muxify://select?host=desktop&session=game" (an Environment's machine; `AppWindows` finds its App Window)
     ///   open "muxify://toggle-browser"
     func handle(_ url: URL) {
         guard url.scheme == "muxify" else { return }

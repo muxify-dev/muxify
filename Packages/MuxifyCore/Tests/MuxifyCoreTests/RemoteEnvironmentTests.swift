@@ -133,4 +133,14 @@ final class RemoteEnvironmentTests: XCTestCase {
             XCTAssertEqual(config.problems.count, 1, value)
         }
     }
+
+    func testAMachineIsNamedByItsEnvironmentOrTheFirstLabelOfItsHost() {
+        func environment(_ host: String) -> RemoteEnvironment { RemoteEnvironment(name: "Work Box", host: host, username: "user") }
+        for (host, machine, expected) in [("desktop.tail.ts.net", "Desktop", true), ("desktop.tail.ts.net", "desktop.tail.ts.net", true),
+                                          ("desktop", "desktop", true), ("desktop.tail.ts.net", "work box", true),
+                                          ("desktop.tail.ts.net", "desk", false), ("desktop.tail.ts.net", "tail", false),
+                                          ("desktop.tail.ts.net", "", false), ("100.64.1.2", "100", false), ("100.64.1.2", "100.64.1.2", true)] {
+            XCTAssertEqual(environment(host).isOn(machine: machine), expected, "\(machine) on \(host)")
+        }
+    }
 }

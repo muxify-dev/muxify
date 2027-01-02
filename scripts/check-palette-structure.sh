@@ -3,7 +3,8 @@
 # no sheet and no alert accessory view, and each alert is an explicit exception in ALERTS, as file:count. An alert is an
 # NSAlert or a ModalAlert.show call; Sources/Muxify/UI/ModalAlert.swift, the one NSAlert that ModalAlert.show runs, is not counted.
 cd "$(dirname "$0")/.." || exit 2
-ALERTS='Sources/Muxify/App/CommandLineToolInstaller.swift:1
+ALERTS='Sources/Muxify/App/AppWindows.swift:1
+Sources/Muxify/App/CommandLineToolInstaller.swift:1
 Sources/Muxify/App/ExtensionInstaller.swift:1
 Sources/Muxify/Browser/BrowserTab.swift:2
 Sources/Muxify/Workspace/WorkspaceStore.swift:2'

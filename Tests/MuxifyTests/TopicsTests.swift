@@ -203,4 +203,54 @@ final class TopicsTests: XCTestCase {
         store.startLinkForTesting()
         await eventually("the URL did not show the Topic there") { store.location == .emptyTopic(.topic("there")) }
     }
+
+    /// A Host can need a second SSH connection, and longer than a request waits on this Mac. What the URL named shows when
+    /// the Host answers, also a Topic, whose record comes after the first read.
+    @MainActor func testASelectURLWaitsForItsHostToAnswer() async throws {
+        _ = NSApplication.shared
+        let home = RemoteEnvironment(name: "Home", host: "home.example", username: "test")
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-select-\(UUID().uuidString).yaml").path
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+        try "".write(toFile: path, atomically: true, encoding: .utf8)
+        for (url, shown) in [("muxify://select?host=home&topic=there", Location.emptyTopic(.topic("there"))),
+                             ("muxify://select?host=home&window=@1", .window(WindowID(rawValue: "@1")!))] {
+            let clock = VirtualScheduler()
+            let servers = FakeServers()
+            var links: [FakeEnvironmentLink] = []
+            let store = WorkspaceStore(configStore: ConfigStore(path: path), environment: home, defaults: isolatedDefaults(),
+                                       visitStore: isolatedVisits(), scheduler: clock,
+                                       terminals: Terminals(theme: { nil }, failure: { nil }, make: { servers.terminal($0, otherwise: FakeTmux()) }),
+                                       links: AppWindowLinks { _ in
+                let tmux = FakeTmux(TmuxSnapshot(windows: [self.window("@1", session: "$1", topic: "here"), self.window("@2", session: "$2", topic: "")],
+                                                 clients: [], panes: [], serverRunning: true, serverID: "test"))
+                tmux.failReads(with: .notReady)
+                let link = FakeEnvironmentLink.host(tmux: tmux)
+                link.server = "link-\(links.count)"
+                link.attachmentEnd = AttachmentEnd(exitStatus: 255, failureMessage: "Operation timed out", shouldReconnect: true, closedSnapshot: nil)
+                servers.tmux[link.server!] = tmux
+                servers.links[link.server!] = link
+                links.append(link)
+                return link
+            })
+            store.handle(try XCTUnwrap(URL(string: url)))
+            store.startLinkForTesting()
+            let first = try XCTUnwrap(store.terminal as? FakeTerminal, "the store attached no Terminal to the Host")
+            clock.advance(by: .seconds(20))
+            first.exit()
+            store.terminalClosed(first)
+            clock.advance(by: .seconds(1))
+            await eventually("the store did not connect again") { links.count == 2 && store.terminal != nil }
+            clock.advance(by: .seconds(20))
+            let link = links[1]
+            link.tmux?.answerReads()
+            store.refresh()
+            await eventually("the store did not read the Host: \(store.environmentStatus)") { store.isConnected && !store.windows.isEmpty }
+            link.send(.topics(TopicContents(records: [TopicRecord(id: "here", title: "Here"), TopicRecord(id: "there", title: "There")])))
+            store.refresh()
+            await eventually("\(url) shows \(String(describing: store.location))") { store.location == shown }
+            let closed = expectation(description: "the store closed its links")
+            store.shutdown { closed.fulfill() }
+            await fulfillment(of: [closed], timeout: 3)
+        }
+    }
 }
