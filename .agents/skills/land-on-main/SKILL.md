@@ -1,5 +1,5 @@
 ---
-# land-on-main 7 - a copy of muxify-dev/muxify-mobile .agents/skills/land-on-main/SKILL.md @ 2ba24c0; fix it there, then run scripts/shared-scripts update.
+# land-on-main 8 - a copy of muxify-dev/muxify-mobile .agents/skills/land-on-main/SKILL.md @ 37f1525; fix it there, then run scripts/shared-scripts update.
 name: land-on-main
 description: "Land finished work in a repository that lands once (its merge policy is `ask`, or it has `.agents/skills/land-on-main`): an agent that did not write the change checks the whole branch, writes its PR, and merges it or asks for the go, as the merge policy says. Use when the work on a branch is built, when the user says to land it, or when they give the go for a PR that waits."
 ---
@@ -24,8 +24,8 @@ command, or no answer from it, the policy is `ask`.
    part, start a fresh sub-agent as the lander, not a fork of you. Give it the
    worktree, the request in the user's own words, the decisions the user made,
    the checks you ran, and this file, to follow from step 2 to the end of step
-   6. Its report comes to you, so pass its question on to the user. With no
-   way to start a sub-agent, land it yourself, write in the PR that its author
+   6, and through [the upload](#the-upload) when it merges. Its report comes to
+   you, so pass its question on to the user. With no way to start a sub-agent, land it yourself, write in the PR that its author
    checked it, and ask for the go under every policy. Done when one agent has
    the role.
 2. **Read the whole change**, from the merge base with the default branch to
@@ -59,7 +59,9 @@ command, or no answer from it, the policy is `ask`.
    PR: steps 2 to 4 are your assessment, so make no debrief for it. Where you
    do not have that skill, say what changed, how to undo it, and what does not
    come back. The evidence names each required check with its result, each
-   check you added, and what did not run and why. While a check, the CI or a
+   check you added, and what did not run and why. Where the repository has
+   `scripts/ios-testflight`, the body also has the part
+   [What we release](#what-we-release). While a check, the CI or a
    judge still works, the verdict is "👀 look first", with that as the reason,
    and the 🔬 verification says what is proven so far and names what still runs.
    Write the final verdict and verification when they are done. Then wait for the CI. A failure
@@ -116,9 +118,10 @@ command, or no answer from it, the policy is `ask`.
    for each review that the repository requires, then merge. Done when the PR
    is merged.
 
-After the merge, the agent that made the worktree removes it, with its branch,
-also on the remote. Before it deletes the remote branch, it gives each open PR
-that has this branch as its base the default branch as the new base:
+Right after the merge, [upload the landing](#the-upload), where the repository
+has `scripts/ios-testflight`. Then the agent that made the worktree removes it,
+with its branch, also on the remote. Before it deletes the remote branch, it
+gives each open PR that has this branch as its base the default branch as the new base:
 `gh pr list --base <branch>`, then `gh pr edit <PR> --base <default branch>`.
 GitHub can close a PR when its base is deleted.
 When you rebased or amended the branch, give that agent the old and the new
@@ -190,6 +193,40 @@ has. A `LANDS-ALONE` line of `scripts/pick-checks` names a file of such a change
   times.
 
 The rest of the branch then continues on top of it.
+
+## What we release
+
+Nobody reads a risk report before the upload, so the PR tells the risks. Write
+`## What we release` in the body, in the user's words:
+
+- **Changes:** what is different for the user of the app.
+- **Can break:** what you wrote down in step 2, each failure you left, and what
+  no check covered. Where the repository has `scripts/release_risks.py`, run
+  `python3 -I scripts/release_risks.py` on the pushed commit, with
+  `--part <the iOS app>` where it has `scripts/ship-parts.ini`. Add what it shows
+  that this build also brings: landings with no full run, and failures left red.
+- **Check on the iPhone:** the steps that prove the change in the real app, and
+  what the user must see.
+
+When the landing changes no file that goes into the iOS app, write only
+"Nothing: the iOS app stays the same."
+
+## The upload
+
+A landing that changes the iOS app goes to TestFlight right after its merge. The
+agent that merged it uploads it. Do not ask for a yes, and do not show a risk
+report: the merge policy decided, and the PR tells the risks. This is only for
+the commit of the landing. For every other upload, ask the user first.
+
+1. Check out the merge commit in a worktree with no changes, also when the
+   default branch has newer commits: `gh pr view <PR> --json mergeCommit`.
+2. Run `make testflight LANDING=<PR>`. It stops when the commit is not that
+   merge, or when the PR has no "What we release". It can wait for an approval
+   of the key on the user's phone. That is no question about the release.
+3. Report the version and the build number, with "Check on the iPhone" from the
+   PR. When the upload fails, the landing is still done: repair a cause that is
+   clear, or report it. Leave the upload out when the app has no record in App
+   Store Connect yet, and say so.
 
 ## The merge method
 

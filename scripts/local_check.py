@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# local_check.py 3 - a copy of muxify-dev/muxify-mobile scripts/local_check.py @ 2ba24c0; fix it there, then run scripts/shared-scripts update.
+# local_check.py 4 - a copy of muxify-dev/muxify-mobile scripts/local_check.py @ 37f1525; fix it there, then run scripts/shared-scripts update.
 """Runs a check on this Mac and posts its result to GitHub as a commit status of HEAD.
 
     python3 -I scripts/local_check.py [--behind] <context> -- <command> [<argument>...]
@@ -13,7 +13,6 @@ the status then says it. One check runs at a time on a computer, of all repos wi
 import fcntl
 import os
 import pathlib
-import platform
 import shutil
 import signal
 import subprocess
@@ -56,11 +55,12 @@ def post(sha, context, state, description):
         raise Refused('GitHub did not take the status of %s: push the commit first. %s' % (sha[:9], done.stderr.strip()))
 
 
-def place():
+def tools():
+    """What the status says about the computer. Everybody can read it, so the name of the computer stays out."""
     # The tests of this script also run on Linux.
     xcode = shutil.which('xcodebuild') and subprocess.run(
         ['xcodebuild', '-version'], capture_output=True, text=True).stdout.split('\n')[0]
-    return ', '.join(part for part in (platform.node().split('.')[0], xcode) if part)
+    return ' with ' + xcode if xcode else ''
 
 
 def check(context, command, behind):
@@ -72,7 +72,7 @@ def check(context, command, behind):
             print('local check: another check runs on this Mac, waiting for it', flush=True)
             fcntl.flock(lock, fcntl.LOCK_EX)
         sha, missing = commit_to_check(behind)
-        post(sha, context, 'pending', 'Runs on ' + place())
+        post(sha, context, 'pending', 'Runs' + tools())
         started = time.monotonic()
         state, result = 'error', 'Stopped before it ended'
         try:
@@ -83,8 +83,8 @@ def check(context, command, behind):
                 state, result = ('success', 'Passed') if passed else ('failure', 'Failed')
         finally:
             took = time.monotonic() - started
-            post(sha, context, state, '%s in %d min %02d s%s on %s' % (
-                result, took // 60, took % 60, ', %d commits behind' % missing if missing else '', place()))
+            post(sha, context, state, '%s in %d min %02d s%s%s' % (
+                result, took // 60, took % 60, ', %d commits behind' % missing if missing else '', tools()))
     print('local check: %s is %s for %s. %s' % (context, state, sha[:9], result))
     return state == 'success'
 

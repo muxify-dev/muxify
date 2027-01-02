@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-# release_risks.py 6 - a copy of muxify-dev/muxify-mobile scripts/release_risks.py @ 2ba24c0; fix it there, then run scripts/shared-scripts update.
+# release_risks.py 7 - a copy of muxify-dev/muxify-mobile scripts/release_risks.py @ 37f1525; fix it there, then run scripts/shared-scripts update.
 """Shows what you risk when you release a commit. It decides nothing: a commit with no full run can go out too.
 
     python3 -I scripts/release_risks.py [<commit>]         the risks of the commit, HEAD without one
     python3 -I scripts/release_risks.py --ask [<commit>]   the same, then asks if it goes out: exit 0 yes, 5 no or nobody to ask.
                                                            A commit that is good to ship needs no question: one line says why
+    python3 -I scripts/release_risks.py --landing <PR> [<commit>]   asks nothing and shows no report: exit 0 when the commit is the
+                                                           merge of that pull request, and its text has the part "What we
+                                                           release", where the risks are. Else exit 5, and one line says why
 
     FULL RUN     the commit status good-to-ship, where the repository has one
     CI           the checks of this commit on GitHub, and those of its pull request when both have the same files: a merge makes
@@ -21,7 +24,8 @@ change that part, and takes a full run on an older commit when nothing of the pa
 are about the whole repository.
 
 "not known" means that nobody can tell, and never that all is well. RISKS=seen answers yes to --ask, for a release that
-has no terminal: show the report to the person who decides, and set it only after their yes.
+has no terminal: show the report to the person who decides, and set it only after their yes. A landing needs no yes, so
+scripts/ios-testflight takes --landing in place of --ask for it.
 """
 
 import concurrent.futures
@@ -266,6 +270,24 @@ def page(sha, sections, part):
     return '\n'.join(lines)
 
 
+def not_the_landing(number, sha):
+    """Why the commit is not the merge of a pull request that tells its risks, or None when it is."""
+    def read():
+        pull = json.loads(run('gh', 'pr', 'view', number, '--json', 'state,mergeCommit,body'))
+        return pull['state'], (pull['mergeCommit'] or {}).get('oid'), pull['body'] or ''
+    pull, unknown = known(read)
+    if unknown:
+        return unknown
+    state, merge, body = pull
+    if state != 'MERGED':
+        return '#%s is not merged' % number
+    if merge != sha:
+        return '#%s was merged as %s, and this is %s. Check out the merge commit' % (number, merge[:9] if merge else 'an unknown commit', sha[:9])
+    if not re.search(r'^#+ *What we release\b', re.sub(r'<!--.*?-->|```.*?```', '', body, flags=re.S), re.I | re.M):
+        return '#%s has no part "What we release". Write there what changes, what can break and what to check' % number
+    return None
+
+
 def agreed():
     if os.environ.get('RISKS') == 'seen':
         return True
@@ -280,7 +302,7 @@ def agreed():
 
 
 def main(args):
-    if any(each.startswith('-') and each not in ('--ask', '--part') for each in args):
+    if any(each.startswith('-') and each not in ('--ask', '--part', '--landing') for each in args):
         print(__doc__, file=sys.stderr)
         return 2
     try:
@@ -289,8 +311,9 @@ def main(args):
         print('release_risks: %s' % wrong, file=sys.stderr)
         return 2
     ask = args[:1] == ['--ask']
-    commits = args[1:] if ask else args
-    if len(commits) > 1 or any(commit.startswith('-') for commit in commits):
+    landing = args[1:2] if args[:1] == ['--landing'] else None
+    commits = args[2:] if landing is not None else args[1:] if ask else args
+    if len(commits) > 1 or any(commit.startswith('-') for commit in commits) or landing is not None and not re.fullmatch('[1-9][0-9]*', ''.join(landing)):
         print(__doc__, file=sys.stderr)
         return 2
     checkout = Checkout(part)
@@ -299,6 +322,11 @@ def main(args):
     except Unknown as unknown:
         print('release_risks: %s' % unknown, file=sys.stderr)
         return 2
+    if landing:
+        wrong = not_the_landing(landing[0], sha)
+        print('release_risks: %s.' % wrong if wrong else '%s is the landing of #%s, which tells its risks.' % (sha[:9], landing[0]),
+              file=sys.stderr if wrong else sys.stdout)
+        return 5 if wrong else 0
     github = GitHub(part)
     newest = known(lambda: next(part.versions(github.history(sha)), None))[0] if ask else None
     if newest and ship_parts.marked(newest.status):

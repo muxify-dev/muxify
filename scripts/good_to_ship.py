@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# good_to_ship.py 3 - a copy of muxify-dev/muxify-mobile scripts/good_to_ship.py @ 2ba24c0; fix it there, then run scripts/shared-scripts update.
+# good_to_ship.py 4 - a copy of muxify-dev/muxify-mobile scripts/good_to_ship.py @ 37f1525; fix it there, then run scripts/shared-scripts update.
 """Says which commit of the default branch is good, as the commit status "good-to-ship" on GitHub.
 
     python3 -I scripts/good_to_ship.py claim                  takes the full run of HEAD, or renews it; exit 3 when
@@ -32,7 +32,6 @@ lets only one go on. It ends with good or red, or one hour after its last renewa
 import datetime
 import json
 import pathlib
-import platform
 import re
 import secrets
 import subprocess
@@ -151,7 +150,7 @@ def claim(github, checkout, now, sleep=time.sleep, part=ship_parts.WHOLE):
     for other in live_claims(history, now()):
         if other[1] != mine:
             raise held(other)
-    github.post(sha, 'pending', 'A full run is in progress on %s (run %s)' % (platform.node().split('.')[0], mine))
+    github.post(sha, 'pending', 'A full run is in progress (run %s)' % mine)
     # Two runs that saw no claim both post one. After a moment both see both, and the newest one goes on.
     sleep(SETTLE_SECONDS)
     claims = live_claims(github.history(), now())
