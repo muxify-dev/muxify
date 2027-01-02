@@ -1983,6 +1983,87 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         }
     }
 
+    func testAgentSendPastesTheTextOnceAndSubmitsItOnceAlsoFromCopyMode() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let (agent, heard) = try await sandbox.listeningAgent(status: "working", conversation: "conv-1")
+        let environment = sandbox.cliEnvironment(pane: nil)
+        // What tmux reads as a command separator, a key name, a format and a shell command, and more than one line.
+        let text = "first line; Enter C-c #{pane_id} $(touch x)\n\n-second 'line' ü;"
+
+        try sandbox.tmux(["copy-mode", "-t", agent.rawValue])
+        let sent = try await run(cli, arguments: ["agent", "send", agent.rawValue, "--conversation", "conv-1", "--json", "--", text],
+                                 environment: environment)
+        XCTAssertEqual(sent.status, 0, sent.output)
+        let object = try jsonLine(sent.stdout) as NSDictionary
+        XCTAssertEqual(object, ["pane_id": agent.rawValue,
+                                "agent": ["kind": "claude", "status": "working", "unread": false, "conversation": "conv-1"]] as NSDictionary)
+        XCTAssertEqual(try sandbox.tmux(["display-message", "-p", "-t", agent.rawValue, "#{pane_in_mode}"]), "0")
+
+        // An operand like an option, and several words.
+        let words = try await run(cli, arguments: ["agent", "send", agent.rawValue, "--", "--yes", "please"], environment: environment)
+        XCTAssertEqual(words.status, 0, words.output)
+        XCTAssertEqual(words.output, "")
+
+        let expected = "\u{1B}[200~\(text)\u{1B}[201~\r\u{1B}[200~--yes please\u{1B}[201~\r"
+        func bytes() -> String { String(decoding: (try? Data(contentsOf: heard)) ?? Data(), as: UTF8.self) }
+        await eventually("the Agent's Pane did not get two pastes and two Enters") { bytes() == expected }
+        XCTAssertEqual(bytes().debugDescription, expected.debugDescription)
+        XCTAssertEqual(try sandbox.tmux(["list-buffers"]), "", "a paste buffer stayed behind")
+    }
+
+    func testAgentSendTypesNothingWhereTheTextWouldNotReachTheAgentsConversation() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let (agent, heard) = try await sandbox.listeningAgent(status: "done", conversation: "conv-1")
+        let environment = sandbox.cliEnvironment(pane: nil)
+        let shell = try sandbox.pane(of: "main")
+        let id = agent.rawValue
+        func refused(_ arguments: [String], _ message: String, line: UInt = #line) async throws {
+            let result = try await run(cli, arguments: ["agent", "send"] + arguments + ["--", "yes"], environment: environment)
+            XCTAssertEqual(result.status, 1, result.output, line: line)
+            XCTAssertEqual(result.stdout, "", line: line)
+            XCTAssertEqual(result.stderr, "muxify: \(message)\n", line: line)
+        }
+        try sandbox.tmux(["copy-mode", "-t", id])
+        try await refused(["%999"], "No tmux Pane %999.")
+        try await refused([shell.rawValue], "No Agent runs in Pane \(shell.rawValue).")
+        try await refused([id, "--conversation", "conv-2"], "The Agent in Pane \(id) has conversation conv-1, not conv-2.")
+        try sandbox.tmux(["set-option", "-p", "-t", id, "@muxify_agent_status", "blocked"])
+        try await refused([id, "--conversation", "conv-1"],
+                          "The Agent in Pane \(id) is blocked: it asks for an answer in its terminal, and the text would go there.")
+        XCTAssertEqual(try sandbox.tmux(["display-message", "-p", "-t", id, "#{pane_in_mode}"]), "1", "a refusal changed the Pane")
+        try sandbox.tmux(["set-option", "-p", "-t", id, "@muxify_agent_status", "done"])
+        try sandbox.tmux(["set-option", "-pu", "-t", id, "@muxify_agent_conversation"])
+        try await refused([id, "--conversation", "conv-1"], "The Agent in Pane \(id) has no conversation id yet, not conv-1.")
+
+        // The first bytes that the Pane gets are the next message's, so no refusal typed a thing.
+        let sent = try await run(cli, arguments: ["agent", "send", id, "--", "now"], environment: environment)
+        XCTAssertEqual(sent.status, 0, sent.output)
+        let expected = Data("\u{1B}[200~now\u{1B}[201~\r".utf8)
+        await eventually("the message did not arrive alone") { (try? Data(contentsOf: heard)) == expected }
+        XCTAssertEqual(try sandbox.tmux(["list-buffers"]), "")
+    }
+
+    func testAgentSendLeavesTheTextWithoutEnterWhenTheAgentBecomesBlockedAfterThePaste() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let (agent, heard) = try await sandbox.listeningAgent(status: "working", conversation: "conv-1")
+        let id = agent.rawValue
+        // tmux runs the hook right after the paste, so the Agent is blocked before the Enter, however slow the Mac is.
+        try sandbox.tmux(["set-hook", "-g", "after-paste-buffer", "set-option -p -t \(id) @muxify_agent_status blocked"])
+        let result = try await run(cli, arguments: ["agent", "send", id, "--json", "--", "yes"], environment: sandbox.cliEnvironment(pane: nil))
+        XCTAssertEqual(result.status, 3, result.output)
+        XCTAssertEqual(result.stdout, "")
+        XCTAssertEqual(result.stderr, "muxify: Enter not sent: The Agent in Pane \(id) is blocked: it asks for an answer in its terminal, "
+                       + "and the text would go there. The text is in the Agent's prompt.\n")
+
+        // A byte typed after the command ended comes right after the paste, so no Enter came between them.
+        try sandbox.tmux(["send-keys", "-t", id, "-l", "."])
+        let expected = Data("\u{1B}[200~yes\u{1B}[201~.".utf8)
+        await eventually("the Pane did not get the paste alone") { (try? Data(contentsOf: heard)) == expected }
+    }
+
     func testTopicShowListsTheConversationsOfItsLiveAndRememberedAgentsOnlyWhenAsked() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
@@ -2841,6 +2922,19 @@ private final class TopicSandbox {
         if unread { try tmux(["set-option", "-p", "-t", id, "@muxify_agent_unread", "1"]) }
         if let conversation { try tmux(["set-option", "-p", "-t", id, "@muxify_agent_conversation", conversation]) }
         return pane
+    }
+
+    /// A Claude Code Agent in `main` whose program asks for bracketed paste and keeps each byte it gets in the file.
+    func listeningAgent(status: String, conversation: String) async throws -> (pane: PaneID, heard: URL) {
+        let file = root.appendingPathComponent("heard-agent")
+        let id = try tmux(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=main:",
+                           "printf '\\033[?2004h'; stty raw -echo; exec cat > \(Tmux.shellQuote(file.path))"])
+        guard let pane = PaneID(rawValue: id) else { throw CLIError("split-window printed no Pane id: \(id)") }
+        await eventually("cat did not start") { (try? self.tmux(["display-message", "-p", "-t", id, "#{pane_current_command}"])) == "cat" }
+        for (option, value) in [("@muxify_agent", "claude"), ("@muxify_agent_status", status), ("@muxify_agent_conversation", conversation)] {
+            try tmux(["set-option", "-p", "-t", id, option, value])
+        }
+        return (pane, file)
     }
 
     /// Every Pane of `session` runs `cat` into a file of its own, so a line typed into any Pane lands in one of the

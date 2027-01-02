@@ -1227,6 +1227,21 @@ enum CLIVerbs {
                 """) { parsed in
             .agentConversation(try AgentConversationInvocation(parsed))
         },
+        CLIVerb(path: .agentSend, synopsis: "<pane> [--conversation <id>] [--json] -- <text>",
+                options: [.value("--conversation"), .flag("--json")], afterDashes: .command,
+                help: """
+                Types <text> into the Agent in <pane> and submits it, as the Chat View
+                does. Line breaks in <text> do not submit it early. A Working Agent
+                gets the text in its queue. It leaves copy mode first. It exits with 1
+                and types nothing when no Agent runs in <pane>, when the Agent is
+                blocked, or when Muxify cannot tell what the Pane shows. It exits
+                with 3 when the text is in the prompt but Enter was not safe to send,
+                for example because the Agent became blocked in between.
+                  --conversation <id>  only when the Agent has this conversation now
+                  --json               print the Pane and its Agent
+                """) { parsed in
+            .agentSend(try AgentSendInvocation(parsed))
+        },
         CLIVerb(path: .agentApproval, synopsis: "--agent <kind> [--timeout <seconds>]",
                 options: [.value("--agent"), .value("--timeout")],
                 help: """

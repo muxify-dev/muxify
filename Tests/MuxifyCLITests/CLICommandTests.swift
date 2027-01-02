@@ -536,6 +536,33 @@ final class CLICommandTests: XCTestCase {
         XCTAssertThrowsError(try CLICommand(arguments: ["topic", "status", "--conversations"], environment: ["TMUX_PANE": "%1"]))
     }
 
+    func testAgentSendTakesAPaneAndTheTextAfterTheDashes() throws {
+        let pane = try XCTUnwrap(PaneID(rawValue: "%3"))
+        let cases: [([String], AgentSendInvocation)] = [
+            (["%3", "--", "yes"], AgentSendInvocation(pane: pane, text: "yes", output: .text)),
+            (["%3", "--conversation", "c-1", "--json", "--", "--json", "a\nb\n"],
+             AgentSendInvocation(pane: pane, conversation: "c-1", text: "--json a\nb", output: .json)),
+        ]
+        for (arguments, expected) in cases {
+            XCTAssertEqual(try CLICommand(arguments: ["agent", "send"] + arguments, environment: [:]), .agentSend(expected), "\(arguments)")
+        }
+        let usage = CLIVerbs.usage(for: ["agent", "send"])
+        let errors: [([String], String)] = [
+            ([], usage), (["%3"], usage), (["%3", "yes"], usage), (["%3", "%4", "--", "yes"], usage), (["--", "yes"], usage),
+            (["@3", "--", "yes"], "agent send takes a tmux Pane id, e.g. %3"),
+            (["%3", "--"], "agent send takes the text after --"),
+            (["%3", "--", " \n"], "agent send takes the text after --"),
+            (["%3", "--", "\u{1B}"], "agent send takes the text after --"),
+            (["%3", "--conversation", "", "--", "yes"], "--conversation takes the conversation id that agent list --json prints"),
+        ]
+        for (arguments, message) in errors {
+            XCTAssertThrowsError(try CLICommand(arguments: ["agent", "send"] + arguments, environment: [:]), "\(arguments)") { error in
+                XCTAssertEqual((error as? CLIError)?.exitCode, 2, "\(arguments)")
+                XCTAssertEqual(error.localizedDescription, message, "\(arguments)")
+            }
+        }
+    }
+
     func testAgentApprovalTakesTheAgentAndTheHooksTimeout() throws {
         let environment = ["HOME": "/home/me"]
         let paths = MuxifyPaths(environment: environment, home: "/home/me")
