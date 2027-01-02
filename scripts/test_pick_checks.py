@@ -16,8 +16,11 @@ class PickChecksTest(unittest.TestCase):
     def test_a_document_or_a_skill_needs_only_the_local_check(self):
         self.assertEqual(self.pick('README.md', 'docs/verify.md', '.agents/skills/land-on-main/SKILL.md'), ['make local-check'])
 
+    def test_a_shared_script_needs_only_the_local_check(self):
+        self.assertEqual(self.pick('scripts/shared-scripts', 'scripts/good_to_ship.py', 'scripts/ship_parts.py'), ['make local-check'])
+
     def test_any_other_file_needs_every_suite(self):
-        for file in 'Sources/Muxify/App.swift', CORE + 'Sources/MuxifyCore/GoTo.swift', 'Makefile', 'scripts/verify/run.py':
+        for file in 'Sources/Muxify/App.swift', CORE + 'Sources/MuxifyCore/GoTo.swift', 'Makefile', 'scripts/verify/run.py', 'scripts/full-run.sh':
             with self.subTest(file):
                 self.assertEqual(self.pick('README.md', file), EVERY_SUITE)
 

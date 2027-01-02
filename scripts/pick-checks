@@ -29,7 +29,7 @@ ALONE = (CORE + 'Sources/MuxifyCore/State/StateDatabase.swift', CORE + 'Tests/Mu
 
 def unread(file):
     """True when the verify gate passes without a new run after a change of this file."""
-    return ('/' not in file and file.endswith('.md')) or any(file.startswith(folder + '/') for folder in UNREAD)
+    return ('/' not in file and file.endswith('.md')) or any(file == path or file.startswith(path + '/') for path in UNREAD)
 
 
 def checks(files):
