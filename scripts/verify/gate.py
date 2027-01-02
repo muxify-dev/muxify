@@ -20,9 +20,12 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 EVIDENCE = REPO/'build/verify'
 LAST_FULL_RUN = EVIDENCE/'last-full-run.json'
 TIME = '%Y-%m-%dT%H:%M:%S'
-# Paths that no build or suite reads: docs, agent files and the scratch folders of tools. A change to them cannot change
+# Paths that no build or suite reads: docs, agent files, the scratch folders of tools, and the scripts that only check,
+# mark and release a commit (copies that scripts/shared-scripts renews). A change to them cannot change
 # what a run proves, so it keeps the gate passed. A path missing here only asks for a full run that was not needed.
-UNREAD = ['docs', '.agents', '.claude', '.github', '.audit', '.grill-context', '.playwright-cli', ':(top,glob)*.md']
+UNREAD = ['docs', '.agents', '.claude', '.github', '.audit', '.grill-context', '.playwright-cli', ':(top,glob)*.md',
+          'scripts/shared-scripts', 'scripts/local_check.py', 'scripts/good_to_ship.py', 'scripts/ship_parts.py',
+          'scripts/release_risks.py']
 
 
 def git(*args, env=None):
