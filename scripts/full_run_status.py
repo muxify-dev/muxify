@@ -5,7 +5,7 @@ record, last-run.json in its state folder, at the end of each run that started s
 
 It prints the age of the last full run, its commit, how many commits origin/master has after it (after a fetch), and
 passed or failed. When the run is more than 24 hours old, or there is none, it ends with one line that tells an agent
-to propose `make full-run` to the human. The human decides."""
+to propose `/green-main` to the human: it does the full run and repairs what is red. The human decides."""
 
 import json
 import os
@@ -17,7 +17,7 @@ import time
 DEFAULT_STATE = pathlib.Path.home()/'.local/state/muxify/full-run'
 TIME = '%Y-%m-%dT%H:%M:%SZ'
 STALE = 24 * 3600
-PROPOSE = 'propose `make full-run` to the human'
+PROPOSE = 'propose `/green-main` to the human'
 
 
 def age_text(seconds):
