@@ -285,6 +285,25 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(try sandbox.sessions(), ["game/ship", "main"])
     }
 
+    func testTopicAddSessionWithWorktreeOfARepositoryInNoSessionPathIsAnErrorAndChangesNothing() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let id = try await newTopic("Ship", in: sandbox.game, sandbox: sandbox)
+        let outside = sandbox.root.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try sandbox.git(["init", "-q", "-b", "main"], in: outside.path)
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "init"], in: outside.path)
+        let before = try sandbox.records()
+        let result = try await run(cli, arguments: ["topic", "add-session", outside.path, "--worktree", "--topic", id],
+                                   environment: sandbox.cliEnvironment(pane: nil))
+        XCTAssertEqual(result.status, 2, result.output)
+        XCTAssertEqual(result.stdout, "")
+        XCTAssertEqual(result.stderr, "muxify: --worktree needs a folder in a Session Path, and \(outside.path) is in none\n")
+        XCTAssertEqual(try sandbox.records(), before)
+        XCTAssertEqual(try sandbox.sessions(), ["game/ship", "main"])
+        XCTAssertEqual(try sandbox.git(["worktree", "list", "--porcelain"], in: outside.path).components(separatedBy: "worktree ").count, 2)
+    }
+
     func testTopicSettleWithRemoveWorktreesRemovesTheMergedWorktreeThatTheTopicMadeAndKeepsItsBranch() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
