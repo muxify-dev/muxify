@@ -1,5 +1,5 @@
 ---
-# green-main 2 - a copy of muxify-dev/muxify-mobile .agents/skills/green-main/SKILL.md @ 788e364; fix it there, then run scripts/shared-scripts update.
+# green-main 3 - a copy of muxify-dev/muxify-mobile .agents/skills/green-main/SKILL.md @ 2ba24c0; fix it there, then run scripts/shared-scripts update.
 name: green-main
 description: "Only when the user types /green-main. Check the whole default branch, repair what is red, and mark the commit that is good to ship."
 disable-model-invocation: true
@@ -30,6 +30,15 @@ command claims the newest commit and writes the status and the issue. Then
 start that command in step 1, leave out the other commands of
 `good_to_ship.py` in steps 1 to 4, and read its commit and its failures from
 its output.
+
+A repository that ships more than one thing has **parts**, listed in
+`scripts/ship-parts.ini`. `python3 -I scripts/good_to_ship.py parts` prints
+them, with the full run command of each. Each part has its own claim, mark and
+issue. Do the steps for the part that the user named, or else for each part
+whose `last-good` is missing or has changes behind it, one part after the
+other. Give `--part <name>` to every command of `good_to_ship.py` below. In
+step 4, only the commits that changed the part can have brought its failure.
+A change outside every part takes no mark away, so name such files in the report.
 
 ## Steps
 
