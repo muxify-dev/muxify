@@ -1234,9 +1234,13 @@ enum CLIVerbs {
                 does. Line breaks in <text> do not submit it early. A Working Agent
                 gets the text in its queue. It leaves copy mode first. It exits with 1
                 and types nothing when no Agent runs in <pane>, when the Agent is
-                blocked, or when Muxify cannot tell what the Pane shows. It exits
-                with 3 when the text is in the prompt but Enter was not safe to send,
-                for example because the Agent became blocked in between.
+                blocked, when its prompt holds a draft that the user did not send, or
+                when Muxify cannot tell what the Pane shows. It finds a draft on the
+                screen, and it can read the prompt of Claude Code, Codex, OpenCode and
+                Pi. To another Agent, or to a prompt that it does not recognise, it
+                sends nothing. It exits with 3 when the text is in the prompt but
+                Enter was not safe to send, for example because the Agent became
+                blocked or the user typed in between.
                   --conversation <id>  only when the Agent has this conversation now
                   --json               print the Pane and its Agent
                 """) { parsed in
